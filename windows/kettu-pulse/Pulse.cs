@@ -6,7 +6,7 @@ using System.Windows;
 using System.Windows.Media;
 using Options = PluginControl.Options;
 
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.1")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 public class Plan { public int done {get;set;} public int total {get;set;} }
@@ -38,7 +38,7 @@ public class Job {
     public bool HasPlan {get{return plan!=null && plan.total>0 && plan.done>=0 && plan.done<=plan.total;}}
     // Capture a known model family and bounded version, never an arbitrary deployment suffix.
     static readonly System.Text.RegularExpressions.Regex PublicModel=new System.Text.RegularExpressions.Regex(
-        @"\A(?<base>gpt-(?:4o|[456](?:\.[0-9])?)|o[134]|" +
+        @"\A(?<base>gpt-(?:4o|[456](?:\.[0-9])?)(?:-astra)?|o[134]|" +
         @"claude-(?:(?:opus|sonnet|haiku)-[345](?:[.-][0-9])?|[345](?:[.-][0-9])?-(?:opus|sonnet|haiku))|" +
         @"gemini-[123](?:\.[0-9])?-(?:pro|flash)|deepseek-(?:chat|reasoner|[vr][1-4](?:\.[0-9])?)|" +
         @"qwen[23](?:\.[0-9])?|grok-[234](?:\.[0-9])?)" +

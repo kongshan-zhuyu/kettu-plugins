@@ -80,6 +80,10 @@ class Checks {
         var cap=new Capsule{job=Pulse.Demo(0),expanded=true,active=2,others=new[]{Pulse.DemoOthers()[0]},now=1124000};
         var samples=new[]{
             new[]{"gpt-5.2-codex","gpt-5.2-codex"},new[]{"gpt-4o-mini","gpt-4o-mini"},
+            new[]{"gpt-6.3-astra","gpt-6.3-astra"},
+            new[]{"gpt-6.3-astra-private-team","gpt-6.3-astra"},
+            new[]{"gpt-6.3-astra_internal","gpt-6.3-astra"},
+            new[]{"gpt-6.3-astral","gpt-6.3"},
             new[]{"o3-mini","o3-mini"},new[]{"gemini-2.5-pro","gemini-2.5-pro"},
             new[]{"gpt-5.2-2025-12-11","gpt-5.2-2025-12-11"},
             new[]{"claude-sonnet-4-5-20250929","claude-sonnet-4-5-20250929"},
