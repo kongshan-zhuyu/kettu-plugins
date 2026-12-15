@@ -1,0 +1,19 @@
+# Only reviewed source and simulated artwork belong in this repository.
+*
+!/.gitignore
+!/README.md
+!/plugins/
+!/plugins/kettu-pulse/
+!/plugins/kettu-pulse/plugin.json
+!/plugins/kettu-pulse/README.md
+!/plugins/kettu-pulse/assets/
+!/plugins/kettu-pulse/assets/icon.png
+!/windows/
+!/windows/kettu-pulse/
+!/windows/kettu-pulse/Pulse.cs
+!/windows/kettu-pulse/Monitor.cs
+!/windows/kettu-pulse/PluginControl.cs
+!/windows/kettu-pulse/Checks.cs
+!/windows/kettu-pulse/build.ps1
+!/windows/kettu-pulse/README.md
+!/windows/kettu-pulse/preview.png

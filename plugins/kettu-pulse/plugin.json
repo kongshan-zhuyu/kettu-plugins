@@ -1,0 +1,26 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "kettu-pulse",
+  "displayName": "Kettu Pulse",
+  "version": "1.0.0",
+  "description": "Windows 灵动岛的开关与显示设置。需另行启动 KettuPulse.exe。停用后隐藏通知并停止读取任务快照，托盘保留退出入口。",
+  "extensions": {
+    "sh.kettu": {
+      "format": 1,
+      "settings": [
+        {
+          "key": "onlyAlerts",
+          "type": "boolean",
+          "title": "仅在待处理或结束时显示",
+          "default": false
+        },
+        {
+          "key": "bottom",
+          "type": "boolean",
+          "title": "靠屏幕底部显示",
+          "default": false
+        }
+      ]
+    }
+  }
+}
