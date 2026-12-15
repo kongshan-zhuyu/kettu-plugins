@@ -6,7 +6,7 @@ using System.Windows;
 using System.Windows.Media;
 using Options = PluginControl.Options;
 
-[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.1")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 public class Plan { public int done {get;set;} public int total {get;set;} }
@@ -18,6 +18,8 @@ public class Counts {
 }
 public class Host : Counts { public string id {get;set;} public bool? online {get;set;} }
 public class Job {
+    // Assigned locally, never trusted from the snapshot.
+    internal int Number;
     public string sessionId {get;set;} public string agentId {get;set;} public string hostId {get;set;}
     public string status {get;set;} public string model {get;set;} public string waitingKind {get;set;}
     public string phase {get;set;} public Plan plan {get;set;}
@@ -125,6 +127,7 @@ public class Snapshot {
 }
 
 class Capsule : FrameworkElement {
+    internal readonly SessionTitles titles=new SessionTitles();
     public Job job;
     public Job[] others=new Job[0];
     public Options options=new Options();
@@ -134,6 +137,17 @@ class Capsule : FrameworkElement {
     public long now;
     const int PerPage=4;
     public int Pages {get{return (others.Length+PerPage-1)/PerPage;}}
+    internal string Heading(Job entry){
+        string title=titles.Get(entry);
+        if(entry.Number==0 || (others.Length==0 && active+waiting<=1))return title??entry.Agent;
+        // A short number stays visible even when two long titles have the same prefix.
+        return title==null ? entry.Agent+"  #"+entry.Number : "#"+entry.Number+"  "+title;
+    }
+    internal string Subtitle(Job entry){
+        var details=entry.Details(options,now);
+        if(titles.Get(entry)==null)return details;
+        return details.Length==0 ? entry.Agent : entry.Agent+"  ·  "+details;
+    }
     public double CardWidth {get{return expanded?352:238;}}
     public double CardHeight {get{return !expanded?38:116+(others.Length==0?0:30+44*Math.Min(others.Length,PerPage));}}
     public int PageDirection(Point point){
@@ -205,11 +219,11 @@ class Capsule : FrameworkElement {
             Box(dc,18,y-13,316,1,0,"292D34");
             var color=entry.Waiting?"FFC16B":"63E7C3";
             Box(dc,19,y-3,6,6,3,color);
-            Label(dc,entry.Agent,34,y,12,"EDF1F8",96,true);
-            Label(dc,entry.State,136,y,11,color,86,true);
-            if(options.ShowPlan && entry.HasPlan)
-                Label(dc,"计划 "+entry.plan.done+" / "+entry.plan.total,237,y,11,"B9C1CD",98,false);
-            Label(dc,entry.Details(options,now),34,y+17,11,"A7AFBF",300,false);
+            bool plan=options.ShowPlan && entry.HasPlan;
+            Label(dc,Heading(entry),34,y,12,"EDF1F8",plan?161:231,true);
+            Label(dc,entry.State,plan?203:275,y,11,color,58,true);
+            if(plan)Label(dc,"计划 "+entry.plan.done+" / "+entry.plan.total,265,y,11,"B9C1CD",70,false);
+            Label(dc,Subtitle(entry),34,y+17,11,"A7AFBF",300,false);
             index++;
         }
     }
@@ -218,13 +232,13 @@ class Capsule : FrameworkElement {
         if(w<100 || job==null)return;
         bool ask=job.Waiting && !ended, idle=job.status=="idle";
         string accent=ask?"FFC16B":ended?"9BC5FF":idle?"BCC5D2":"63E7C3";
-        string name=demo?"模拟演示":job.Agent;
+        string name=demo?"模拟演示":expanded?Heading(job):job.Agent;
         string state=ended?(removed>1?removed+" 轮已结束":"本轮已结束"):idle?"空闲":job.State;
         double y=expanded?25:19;
         BackgroundShape(dc,w,h,ask);
         Fox(dc,14,y-10);
-        Label(dc,name,43,y,13,"F6F7F9",expanded?135:58,true);
-        double sx=expanded?196:103;
+        double sx=expanded?(ended?218:244):103;
+        Label(dc,name,43,y,13,"F6F7F9",expanded?sx-60:58,true);
         if(expanded)
             Box(dc,sx-10,13,Math.Min(106,20+state.Length*12.5),24,12,ask?"382B1D":ended?"1D2D40":idle?"292D34":"17332E");
         Label(dc,state,sx,y,12,accent,expanded?89:63,true);
@@ -243,7 +257,7 @@ class Capsule : FrameworkElement {
             else if(hasPlan&&!ask)Label(dc,job.plan.done+"/"+job.plan.total,166,y,11,"B9C1CD",34,false);
             return;
         }
-        string line=idle?"暂无活动会话":ended?"请在 Kettu 查看本轮结果":job.Details(options,now);
+        string line=idle?"暂无活动会话":ended?"请在 Kettu 查看本轮结果":Subtitle(job);
         Label(dc,line==""?"Kettu 会话":line,18,55,12,"D6DBE3",w-36,false);
         var stats=new List<string>();
         if(hasPlan)stats.Add("计划 "+job.plan.done+" / "+job.plan.total);

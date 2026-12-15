@@ -15,6 +15,85 @@ using System.Windows.Interop;
 using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
 
+// Never use a remote session id to look up a local title. Keep only the selected
+// titles in memory and discard them on collapse, failure or a change of source.
+sealed class SessionTitles {
+    internal static readonly string IndexPath=Path.Combine(Path.GetDirectoryName(MonitorState.PathName),"sessions.json");
+    internal static readonly string Preference=Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KettuPulse","show-titles.txt");
+    readonly Dictionary<string,string> names=new Dictionary<string,string>(StringComparer.Ordinal);
+    HashSet<string> requested=new HashSet<string>();
+    long stamp=-1;
+    double nextCheck;
+    internal static bool Enabled(string path){
+        try{return new FileInfo(path).Length<=8 && File.ReadAllText(path)=="on";}
+        catch(IOException){return false;}
+        catch(UnauthorizedAccessException){return false;}
+    }
+    internal static void Save(string path,bool enabled){
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllText(path,enabled?"on":"off");
+    }
+    internal void Clear(){
+        names.Clear();requested.Clear();stamp=-1;nextCheck=0;
+    }
+    internal string Get(Job j){
+        string title;
+        return j.hostId=="local" && !String.IsNullOrEmpty(j.sessionId) &&
+            names.TryGetValue(j.sessionId,out title)?title:null;
+    }
+    static string Clean(string text){
+        if(String.IsNullOrWhiteSpace(text) || text.Length>1024)return null;
+        var clean=System.Text.RegularExpressions.Regex.Replace(text,@"[\s\p{Cc}\p{Cf}]+"," ").Trim();
+        if(clean.Length==0 || System.Text.RegularExpressions.Regex.IsMatch(clean,
+            @"(?i)https?://|[a-z]:[\\/]|\\\\|[\w.+-]+@[\w.-]+\.|(?:sk-|ghp_|github_pat_)[a-z0-9_-]{8,}|(?:token|secret|password|api[_-]?key)\s*[:=]|bearer\s+"))return null;
+        return clean;
+    }
+    internal void Update(string file,double t,Job main,Job[] others){
+        if(t<nextCheck && requested.Count>0 && requested.SetEquals(LocalIds(main,others)))return;
+        var ids=new HashSet<string>(LocalIds(main,others));
+        if(ids.Count==0){Clear();return;}
+        nextCheck=t+1;
+        try{
+            long changed=File.GetLastWriteTimeUtc(file).Ticks;
+            if(stamp==changed && requested.SetEquals(ids))return;
+            names.Clear();requested=ids;stamp=-1;
+            const int limit=4*1024*1024;
+            using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+                if(stream.Length>limit)return;
+                using(var reader=new StreamReader(stream,new System.Text.UTF8Encoding(false,true))){
+                    var json=new JavaScriptSerializer{MaxJsonLength=limit,RecursionLimit=64};
+                    var root=json.DeserializeObject(reader.ReadToEnd()) as Dictionary<string,object>;
+                    object version,rows;
+                    if(root==null || !root.TryGetValue("version",out version) || !Object.Equals(version,1) ||
+                        !root.TryGetValue("sessions",out rows) || !(rows is object[]))return;
+                    var seen=new HashSet<string>();
+                    foreach(var item in (object[])rows){
+                        var row=item as Dictionary<string,object>;
+                        object key,value;
+                        if(row==null || !row.TryGetValue("id",out key) || !ids.Contains(key as string))continue;
+                        string id=(string)key;
+                        if(!seen.Add(id)){names.Remove(id);continue;}
+                        if(row.TryGetValue("title",out value)){
+                            var title=Clean(value as string);
+                            if(title!=null)names.Add(id,title);
+                        }
+                    }
+                    stamp=changed;
+                }
+            }
+        }catch(Exception e){
+            if(e is OutOfMemoryException)throw;
+            names.Clear();stamp=-1;
+        }
+    }
+    static IEnumerable<string> LocalIds(Job main,Job[] others){
+        if(main.hostId=="local" && !String.IsNullOrEmpty(main.sessionId))yield return main.sessionId;
+        foreach(var j in others)
+            if(j.hostId=="local" && !String.IsNullOrEmpty(j.sessionId))yield return j.sessionId;
+    }
+}
+
 class MonitorState {
     // JavaScriptSerializer otherwise coerces strings and fractional numbers into counters.
     static bool CounterTypes(Dictionary<string,object> record){
@@ -71,6 +150,17 @@ class MonitorState {
             .ThenBy(x=>order.ContainsKey(x.Key)?order[x.Key]:Int32.MaxValue).ToArray();
         var keys=new HashSet<string>(active.Select(x=>x.Key));
         var previous=jobs.ToDictionary(x=>x.Key);
+        // Keep numbers across priority changes and avoid reusing one on an end banner.
+        var used=new HashSet<int>(jobs.Concat(gone).Select(x=>x.Number));
+        int next=1;
+        foreach(var row in active){
+            Job old;
+            if(previous.TryGetValue(row.Key,out old))row.Number=old.Number;
+            else{
+                while(used.Contains(next))next++;
+                row.Number=next++;
+            }
+        }
         bool ask=o.NotifyWaiting && (s.summary.waiting>Waiting || active.Any(x=>x.Waiting &&
             (!previous.ContainsKey(x.Key) || !previous[x.Key].Waiting || previous[x.Key].waitingKind!=x.waitingKind)));
         if(ask)expandUntil=t+o.CollapseSeconds;
@@ -223,7 +313,7 @@ partial class Pulse : Window {
     MonitorState state=new MonitorState();
     readonly PluginControl control;
     readonly Action<double> pollSnapshot;
-    readonly Forms.ToolStripMenuItem alertsItem, bottomItem, positionItem, demoItem, listItem, loginItem;
+    readonly Forms.ToolStripMenuItem alertsItem, bottomItem, positionItem, demoItem, listItem, loginItem, titlesItem;
     PluginControl.Options options;
     readonly Stopwatch clock=Stopwatch.StartNew();
     readonly DispatcherTimer timer=new DispatcherTimer();
@@ -278,6 +368,8 @@ partial class Pulse : Window {
         alertsItem.CheckOnClick=true;
         bottomItem=Item("靠屏幕底部显示",delegate{bottom=!bottom;});
         bottomItem.CheckOnClick=true;
+        titlesItem=Item("展开时显示本机会话标题",ToggleTitles);
+        titlesItem.Checked=testPoll==null && SessionTitles.Enabled(SessionTitles.Preference);
         positionItem=Item("切换位置   中 → 右 → 左",delegate{position=position=="center"?"right":position=="right"?"left":"center";});
         demoItem=Item("演示通知（9 秒）",delegate{demoUntil=Now+9;});
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -344,6 +436,18 @@ partial class Pulse : Window {
             };
             form.ShowDialog();
         }
+    }
+    void ToggleTitles(){
+        bool enable=!titlesItem.Checked;
+        try{
+            SessionTitles.Save(SessionTitles.Preference,enable);
+            titlesItem.Checked=enable;
+        }catch(Exception e){
+            if(!(e is IOException || e is UnauthorizedAccessException))throw;
+            if(!enable)titlesItem.Checked=false;
+            Forms.MessageBox.Show("无法保存偏好。下次启动前请检查标题显示设置。","Kettu Pulse");
+        }
+        ui.titles.Clear();ui.InvalidateVisual();
     }
     void UnbindMarket(){
         if(!ConfirmSource("删除本机社区绑定？社区安装将暂停显示，Kettu 中的设置会保留。"))return;
@@ -422,6 +526,7 @@ partial class Pulse : Window {
     void ResetMonitor(){
         if(IsVisible)Hide();
         state=new MonitorState();
+        ui.titles.Clear();
         ui.job=null;
         ui.others=Empty;
         ui.page=0;
@@ -463,7 +568,7 @@ partial class Pulse : Window {
     bool CanExpand {get{return state.jobs.Length>0 || (options.NotifyWaiting && state.Waiting>0);}}
     // The same presentation logic is driven by the offline suite with synthetic data.
     bool Present(double t,bool fullscreen){
-        if(options==null || (options.HideFullscreen && fullscreen))return false;
+        if(options==null || (options.HideFullscreen && fullscreen)){ui.titles.Clear();return false;}
         bool manual=t<listUntil && CanExpand;
         bool ended;
         Job job=state.Pick(t,onlyAlerts,options,out ended);
@@ -474,7 +579,7 @@ partial class Pulse : Window {
             int stage=demoUntil-t>6?0:demoUntil-t>3?1:2;
             job=Demo(stage);ended=stage==2;
         }
-        if(job==null)return false;
+        if(job==null){ui.titles.Clear();return false;}
         // Keep the 1.0 default of four expanded seconds and two compact seconds for an end.
         bool expand=demo || manual || (options.HoverExpand && (hover || t<hoverUntil))
             || (ended ? t<state.until-Math.Min(2,options.CollapseSeconds/3.0) :
@@ -491,6 +596,8 @@ partial class Pulse : Window {
             if(demo)ui.others=ended?Empty:DemoOthers();
             else ui.others=ended || job.SummaryOnly?state.jobs:state.jobs.Skip(1).ToArray();
         }
+        if(expand && !demo && titlesItem.Checked)ui.titles.Update(SessionTitles.IndexPath,t,job,ui.others);
+        else ui.titles.Clear();
         if(ui.page>=ui.Pages)ui.page=0;
         ui.now=demo?1124000:DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         ui.tick=SystemParameters.ClientAreaAnimation?t:0;

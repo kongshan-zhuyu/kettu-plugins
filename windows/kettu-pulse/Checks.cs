@@ -149,6 +149,65 @@ class Checks {
         Check(!offline.Valid && Frame(false).Valid,"offline hosts require zero counts");
         Check(m.Next(Frame(true),4,o) && m.Finished==1,"valid empty frame after malformed frames ends once");
     }
+    static void SessionNames(){
+        var m=new MonitorState();var opt=new Options();
+        var one=Pulse.Demo(0);one.sessionId="one";one.model="gpt-6.3-astra";
+        var two=Pulse.Demo(0);two.sessionId="two";two.model=one.model;two.startedAt=1110000;
+        var third=Pulse.Demo(0);third.sessionId="third";third.model=one.model;third.phase="read";
+        m.Next(Frame(true,one,two,third),0,opt);
+        var cap=new Capsule{expanded=true,job=m.jobs[0],others=m.jobs.Skip(1).ToArray(),active=3,now=1229000,unread=1};
+        var path=Path.GetTempFileName();
+        try{
+            Check(!SessionTitles.Enabled(path),"no session names by default");
+            SessionTitles.Save(path,true);Check(SessionTitles.Enabled(path),"persist names on");
+            SessionTitles.Save(path,false);Check(!SessionTitles.Enabled(path),"persist names off");
+            var json=new JavaScriptSerializer();
+            var index=json.Serialize(new {version=1,sessions=new[]{
+                new {id="two",title="整理项目周报"},new {id="one",title="修复灵动岛\n会话标题"},
+                new {id="third",title="检查组件库的深色主题和多屏缩放适配效果"},
+                new {id="unused",title="unused"}}});
+            File.WriteAllText(path,index);
+            var hidden=Draw(cap,1);
+            Check(cap.Heading(cap.job)=="Codex  #1" && cap.Heading(cap.others[0])=="Codex  #2","numbered private fallback");
+            cap.titles.Update(path,0,cap.job,cap.others);
+            Check(cap.Heading(cap.job)=="#1  修复灵动岛 会话标题" && cap.Heading(cap.others[0])=="#2  整理项目周报","match by ID, not array order");
+            Check(cap.Subtitle(cap.job).Contains("Codex") && cap.Subtitle(cap.others[0]).Contains("gpt-6.3-astra"),"agent and model in subtitle");
+            Check(cap.titles.Get(new Job{sessionId="one",hostId="remote"})==null &&
+                  cap.titles.Get(new Job{sessionId="unused",hostId="local"})==null,"skip remote collision and unrelated titles");
+            Check(!Draw(cap,1).SequenceEqual(hidden),"visible titles change render");
+            var image=new RenderTargetBitmap(704,2*(int)cap.CardHeight,192,192,PixelFormats.Pbgra32);
+            image.Render(cap);
+            var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));
+            using(var file=File.Create("title-preview.png"))png.Save(file);
+            cap.titles.Clear();
+            Check(Draw(cap,1).SequenceEqual(hidden),"clearing names restores private visual");
+            cap.titles.Update(path,1,cap.job,new Job[0]);
+            Check(cap.titles.Get(cap.others[0])==null,"list disabled removes row titles");
+            File.WriteAllText(path,index.Replace("整理项目周报","修复灵动岛 会话标题"));
+            cap.titles.Update(path,3,cap.job,cap.others);
+            Check(cap.Heading(cap.others[0])=="#2  修复灵动岛 会话标题","same title with different number");
+            File.WriteAllText(path,index.Replace("整理项目周报","重新命名"));
+            File.SetLastWriteTimeUtc(path,DateTime.UtcNow.AddSeconds(-5));
+            cap.titles.Update(path,5,cap.job,cap.others);
+            Check(cap.titles.Get(cap.others[0])=="重新命名","refresh rename without new snapshot");
+            var invalid=new[]{new {id="one",title="a"},new {id="one",title="b"},new {id="two",title="https://example.org"},
+                new {id="third",title="   "}};
+            File.WriteAllText(path,json.Serialize(new {version=1,sessions=invalid}));
+            cap.titles.Update(path,7,cap.job,cap.others);
+            Check(Draw(cap,1).SequenceEqual(hidden),"duplicate id, url and blank titles suppressed");
+            foreach(var bad in new[]{"{",index.Replace("\"version\":1","\"version\":2"),new string('x',4194305)}){
+                cap.titles.Clear();File.WriteAllText(path,bad);cap.titles.Update(path,9,cap.job,cap.others);
+                Check(Draw(cap,1).SequenceEqual(hidden),"invalid session index falls back");
+            }
+            two.status="waiting";two.waitingForUser=true;
+            m.Next(Frame(true,two,third,one),10,opt);
+            Check(m.jobs[0].sessionId=="two" && m.jobs[0].Number==2 && m.jobs[1].Number==1,"numbers survive waiting priority");
+            m.Next(Frame(true,one),11,opt);
+            var next=Pulse.Demo(0);next.sessionId="next";
+            m.Next(Frame(true,one,next),12,opt);
+            Check(m.jobs[1].Number!=2 && m.jobs[1].Number!=3,"no collision with pending end notice");
+        }finally{File.Delete(path);}
+    }
     static void RenderList(){
         var job=Pulse.Demo(1);
         job.model="claude-3-7-sonnet-20250219";
@@ -304,7 +363,7 @@ class Checks {
             Pulse.CheckControl();
             Pulse.CheckCommunity();
             Check(Frame(true,Pulse.Demo(0)).Valid,"simulated schema v1");
-            Transitions();Counters();ModelPrivacy();
+            Transitions();Counters();ModelPrivacy();SessionNames();
             Layout();
             VisualSettings();RenderList();Render();Check(new FileInfo("preview.png").Length>2048,"WPF rendered");
             return 0;

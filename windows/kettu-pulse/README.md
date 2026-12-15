@@ -6,6 +6,12 @@
 
 ![1.1.1 模拟预览，从上到下是贴顶简条、运行详情、含其他会话的授权请求和本轮结束提醒](preview.png)
 
+## 本地构建 1.1.1.1 的会话标题
+
+从当前源码构建后，在托盘菜单勾选「展开时显示本机会话标题」。该选项默认关闭，独立于市场设置。已发布的 1.1.1.0 下载包没有此功能。
+
+开启后，展开时按本机会话 ID 从 `%APPDATA%\Kettu\state\sessions.json`（v1，上限 4 MiB）匹配标题。收起、关闭选项或停用插件后清除缓存。标题可能包含工作内容，投屏前可取消勾选。仅将开关值记在 `%LOCALAPPDATA%\KettuPulse\show-titles.txt`，不会记录或上传标题。列表仅列活动会话，未读数单独统计。远程、无标题或无法匹配的会话显示智能体名称，多会话时用编号区分。编号随活动会话保留，不是永久 ID。
+
 ## 首次安装
 
 1. 打开作者的 [1.1.1 发布页](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.1.1)，核对仓库 `kongshan-zhuyu/kettu-plugins` 和标签 `kettu-pulse-v1.1.1`。如社区条目还在审核或缺少绑定行，请等待上架，或使用 [GitHub 插件目录](https://github.com/kongshan-zhuyu/kettu-plugins/tree/main/plugins/kettu-pulse) 导入。已有安装请沿用原来源。
@@ -50,7 +56,7 @@ Get-AuthenticodeSignature -LiteralPath .\KettuPulse.exe | Select-Object -ExpandP
 | GitHub | 作者仓库 `main` 分支的 `plugins/kettu-pulse` 目录 URL 和对应安装 ID。 |
 | 旧本地安装 | 仅 `%LOCALAPPDATA%\Programs\KettuPulse\plugin` 与对应安装 ID。 |
 
-程序只读 `%APPDATA%\Kettu\state\` 下的两个 v1 文件。对 `kettu-plugins.json`（上限 4 MiB）核对来源、安装 ID 和插件名，兼容 1.0.0 的固定本机目录及旧设置。未保存的设置使用清单默认值。显式空值、错误类型或未知选项会暂停显示，可在市场重新选择有效值。插件停用、卸载、多来源并存或配置读取失败时清屏并停止读取任务，保留托盘和开关轮询。恢复唯一有效安装并启用后自动重新读取。
+程序以只读方式访问 `%APPDATA%\Kettu\state\` 下的 v1 文件。对 `kettu-plugins.json`（上限 4 MiB）核对来源、安装 ID 和插件名，兼容 1.0.0 的固定本机目录及旧设置。未保存的设置使用清单默认值。显式空值、错误类型或未知选项会暂停显示，可在市场重新选择有效值。插件停用、卸载、多来源并存或配置读取失败时清屏并停止读取任务，保留托盘和开关轮询。恢复唯一有效安装并启用后自动重新读取。
 
 启用且检测到 Kettu 运行时才读取 `island-snapshot.json`（上限 2 MiB）。检查每台主机与全局的运行、待处理、未读计数，缺失或不一致的快照不会触发结束提示或提示音。主卡和列表仅显示可识别的模型基础名称、常见变体和符合格式的日期，省略未知后缀和私人别名。不显示项目名、主机名、会话 ID 或原始活动文本，不记录快照或上传数据。投屏前仍可按需关闭信息显示。文件结构和安装 ID 算法属于内部实现，Kettu 升级后需要复查。
 
@@ -70,7 +76,7 @@ v1 缺少可靠的工具调用开始时间和结果，不能用任务时长或�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\kettu-pulse\build.ps1
 ```
 
-脚本使用系统自带的 64 位 C# 编译器，嵌入逐显示器 DPI 声明并检查 AMD64 架构、程序集、文件与 Win32 清单版本（1.1.1.0），再把仓库内的市场清单传给测试，逐项核对版本、默认值和可选值。输出位于 `windows\kettu-pulse\out\`，包含 EXE、应用清单、`checks.txt` 和模拟渲染图 `preview.png`、`list-preview.png`。
+脚本使用系统自带的 64 位 C# 编译器，嵌入逐显示器 DPI 声明并检查 AMD64 架构、程序集、文件与 Win32 清单版本，再把仓库内的市场清单传给测试，逐项核对版本、默认值和可选值。输出位于 `windows\kettu-pulse\out\`，包含 EXE、应用清单、`checks.txt` 和模拟渲染图 `preview.png`、`list-preview.png`、`title-preview.png`。
 
 单独复测时在输出目录执行 `.\KettuPulse.exe --test ..\..\..\plugins\kettu-pulse\plugin.json`。省略清单路径可只测桌面端。报告和模拟预览图会覆盖当前工作目录下的同名文件。
 
