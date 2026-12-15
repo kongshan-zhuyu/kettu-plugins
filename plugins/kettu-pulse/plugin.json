@@ -3,7 +3,7 @@
   "name": "kettu-pulse",
   "displayName": "Kettu Pulse",
   "version": "1.1.2",
-  "description": "Track Kettu sessions and approval requests in a Dynamic Island on Windows. 悬停展开灵动岛，查看各会话的计划进度、模型和运行时长。收到审批提醒时，点击浮条返回 Kettu，再进入原会话手动处理。 1.1.2 修复了本机会话标题显示。多个活动会话用稳定编号区分。标题默认隐藏，可在托盘勾选「展开时显示本机会话标题」。远程或无标题的会话显示智能体名称。标题仅在本机读取，程序不保存或上传标题。投屏前建议关闭。 适用于 Windows 10 1703 及以上或 Windows 11（均为 x64），需要 .NET Framework 4.8。市场仅提供 19 项设置，不含 EXE。社区和 GitHub 任选一个来源安装并启用，已有用户请沿原来源更新。 升级前先退出旧程序，插件和 EXE 都要更新到 1.1.2。从发布页下载并校验 KettuPulse.exe，再手动启动。社区首次使用请从 1.1.2 发布页复制绑定行，在托盘选择「绑定社区来源…」并核对保存。GitHub 用户无需绑定。 下载、效果图与安装教程 https://github.com/kongshan-zhuyu/kettu-plugins/releases 仓库 https://github.com/kongshan-zhuyu/kettu-plugins Hover to see plan progress, model names and elapsed time. Click the bar to return to Kettu, then open the original session to review and respond manually. Version 1.1.2 fixes local session titles. Stable numbers distinguish active sessions. Titles are off by default. Enable them in the tray to see them when expanded. Remote sessions and sessions without a title show the agent name. Pulse reads titles locally and never saves or uploads them. Hide titles before sharing your screen. Requires 64-bit Windows 10 (1703+) or Windows 11 and .NET Framework 4.8. The Marketplace provides 19 settings only. Install and enable the plugin from either the community listing or GitHub. Keep your existing source when upgrading. Quit the old app before updating both the plugin and the EXE to 1.1.2. Download, verify and run KettuPulse.exe from the 1.1.2 release. For a first community install, copy the binding line from the release, choose “绑定社区来源…” in the tray and verify the source before saving. GitHub installs need no binding. Downloads, previews and setup https://github.com/kongshan-zhuyu/kettu-plugins/releases Repository https://github.com/kongshan-zhuyu/kettu-plugins",
+  "description": "Monitor Kettu sessions from a Dynamic Island on Windows. Track task progress, view active sessions, and receive approval and completion alerts. Requires the Kettu Pulse desktop companion.",
   "author": { "name": "kongshan-zhuyu" },
   "license": "MIT",
   "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.1.2",
@@ -27,13 +27,12 @@
       "locales": {
         "zh-CN": {
           "title": "Kettu Pulse",
-          "description": "在 Windows 灵动岛查看 Kettu 多会话进度和审批提醒，点击即可返回 Kettu。",
-          "about": "悬停展开灵动岛，查看各会话的计划进度、模型和运行时长。收到审批提醒时，点击浮条返回 Kettu，再进入原会话手动处理。\n\n1.1.2 修复了本机会话标题显示。多个活动会话用稳定编号区分。标题默认隐藏，可在托盘勾选「展开时显示本机会话标题」。远程或无标题的会话显示智能体名称。标题仅在本机读取，程序不保存或上传标题。投屏前建议关闭。\n\n适用于 Windows 10 1703 及以上或 Windows 11（均为 x64），需要 .NET Framework 4.8。市场仅提供 19 项设置，不含 EXE。社区和 GitHub 任选一个来源安装并启用，已有用户请沿原来源更新。\n\n升级前先退出旧程序，插件和 EXE 都要更新到 1.1.2。从发布页下载并校验 KettuPulse.exe，再手动启动。社区首次使用请从 1.1.2 发布页复制绑定行，在托盘选择「绑定社区来源…」并核对保存。GitHub 用户无需绑定。\n\n下载、效果图与安装教程\nhttps://github.com/kongshan-zhuyu/kettu-plugins/releases\n\n仓库\nhttps://github.com/kongshan-zhuyu/kettu-plugins"
+          "description": "在 Windows 桌面通过灵动岛实时查看 AI 会话进度、任务状态和审批提醒，支持多会话展示与个性化外观。"
         },
         "en": {
           "title": "Kettu Pulse",
-          "description": "Track Kettu sessions and approval requests in a Dynamic Island on Windows.",
-          "about": "Hover to see plan progress, model names and elapsed time. Click the bar to return to Kettu, then open the original session to review and respond manually.\n\nVersion 1.1.2 fixes local session titles. Stable numbers distinguish active sessions. Titles are off by default. Enable them in the tray to see them when expanded. Remote sessions and sessions without a title show the agent name. Pulse reads titles locally and never saves or uploads them. Hide titles before sharing your screen.\n\nRequires 64-bit Windows 10 (1703+) or Windows 11 and .NET Framework 4.8. The Marketplace provides 19 settings only. Install and enable the plugin from either the community listing or GitHub. Keep your existing source when upgrading.\n\nQuit the old app before updating both the plugin and the EXE to 1.1.2. Download, verify and run KettuPulse.exe from the 1.1.2 release. For a first community install, copy the binding line from the release, choose “绑定社区来源…” in the tray and verify the source before saving. GitHub installs need no binding.\n\nDownloads, previews and setup\nhttps://github.com/kongshan-zhuyu/kettu-plugins/releases\n\nRepository\nhttps://github.com/kongshan-zhuyu/kettu-plugins"
+          "description": "Monitor Kettu sessions from a Dynamic Island on Windows.",
+          "about": "Monitor Kettu sessions from a Dynamic Island on Windows. Track task progress, view active sessions, and receive approval and completion alerts. Requires the Kettu Pulse desktop companion."
         }
       },
       "settings": [
