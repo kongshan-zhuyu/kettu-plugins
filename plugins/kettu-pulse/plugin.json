@@ -2,23 +2,161 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-pulse",
   "displayName": "Kettu Pulse",
-  "version": "1.0.0",
-  "description": "Windows 灵动岛的开关与显示设置。需另行启动 KettuPulse.exe。停用后隐藏通知并停止读取任务快照，托盘保留退出入口。",
+  "version": "1.1.0",
+  "description": "设置 Windows 灵动岛的外观、位置、提醒和会话信息。需另行启动 1.1.0 版 KettuPulse.exe。停用后清空显示并停止读取任务快照。",
   "extensions": {
     "sh.kettu": {
       "format": 1,
       "settings": [
         {
-          "key": "onlyAlerts",
-          "type": "boolean",
-          "title": "仅在待处理或结束时显示",
-          "default": false
+          "key": "style",
+          "type": "select",
+          "title": "顶部样式",
+          "description": "靠屏幕底部显示时始终使用悬浮药丸。",
+          "default": "pill",
+          "options": [
+            { "value": "pill", "title": "悬浮药丸" },
+            { "value": "notch", "title": "贴顶刘海" }
+          ]
+        },
+        {
+          "key": "size",
+          "type": "select",
+          "title": "尺寸",
+          "default": "normal",
+          "options": [
+            { "value": "normal", "title": "标准" },
+            { "value": "small", "title": "小" },
+            { "value": "large", "title": "大" }
+          ]
+        },
+        {
+          "key": "opacity",
+          "type": "select",
+          "title": "不透明度",
+          "default": "100",
+          "options": [
+            { "value": "100", "title": "100%（不透明）" },
+            { "value": "85", "title": "85%" },
+            { "value": "70", "title": "70%" }
+          ]
         },
         {
           "key": "bottom",
           "type": "boolean",
           "title": "靠屏幕底部显示",
           "default": false
+        },
+        {
+          "key": "align",
+          "type": "select",
+          "title": "水平位置",
+          "default": "center",
+          "options": [
+            { "value": "center", "title": "居中" },
+            { "value": "left", "title": "靠左" },
+            { "value": "right", "title": "靠右" }
+          ]
+        },
+        {
+          "key": "monitor",
+          "type": "select",
+          "title": "显示器",
+          "default": "primary",
+          "options": [
+            { "value": "primary", "title": "主显示器" },
+            { "value": "cursor", "title": "鼠标指针所在屏幕" },
+            { "value": "foreground", "title": "前台窗口所在屏幕" }
+          ]
+        },
+        {
+          "key": "hoverExpand",
+          "type": "boolean",
+          "title": "鼠标悬停时展开",
+          "default": true
+        },
+        {
+          "key": "collapseSeconds",
+          "type": "select",
+          "title": "自动收起时间",
+          "description": "有待处理请求时，收起后仍保留简短提示。",
+          "default": "6",
+          "options": [
+            { "value": "6", "title": "6 秒" },
+            { "value": "3", "title": "3 秒" },
+            { "value": "10", "title": "10 秒" }
+          ]
+        },
+        {
+          "key": "hideIdle",
+          "type": "boolean",
+          "title": "空闲时隐藏",
+          "default": true
+        },
+        {
+          "key": "hideFullscreen",
+          "type": "boolean",
+          "title": "应用全屏时隐藏",
+          "default": false
+        },
+        {
+          "key": "onlyAlerts",
+          "type": "boolean",
+          "title": "仅在待处理或结束时显示",
+          "description": "隐藏运行中和空闲状态，仅显示已开启的提醒。",
+          "default": false
+        },
+        {
+          "key": "notifyWaiting",
+          "type": "boolean",
+          "title": "待处理提醒",
+          "description": "遇到审批等请求时优先提示。点击灵动岛打开 Kettu，再手动进入原会话处理。",
+          "default": true
+        },
+        {
+          "key": "notifyEnd",
+          "type": "boolean",
+          "title": "本轮结束提醒",
+          "description": "在线主机的活动列表中不再有该会话时提示。取消或出错也可能触发。",
+          "default": true
+        },
+        {
+          "key": "sound",
+          "type": "boolean",
+          "title": "播放提醒声音",
+          "default": false
+        },
+        {
+          "key": "showModel",
+          "type": "boolean",
+          "title": "显示模型名称",
+          "default": true
+        },
+        {
+          "key": "showDuration",
+          "type": "boolean",
+          "title": "显示估算运行时长",
+          "default": true
+        },
+        {
+          "key": "showPlan",
+          "type": "boolean",
+          "title": "显示计划进度",
+          "description": "显示已完成的步骤数和总步数。",
+          "default": true
+        },
+        {
+          "key": "showSessions",
+          "type": "boolean",
+          "title": "展开时显示多会话列表",
+          "default": true
+        },
+        {
+          "key": "showSource",
+          "type": "boolean",
+          "title": "显示会话来源",
+          "description": "区分本机和远程会话。",
+          "default": true
         }
       ]
     }

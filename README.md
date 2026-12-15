@@ -4,6 +4,6 @@
 
 | 插件 | 市场管理内容 | 配套程序 |
 | --- | --- | --- |
-| [Kettu Pulse](plugins/kettu-pulse/) | 灵动岛启停、仅提醒、底部显示 | [Windows x64 安装、编译与回滚](windows/kettu-pulse/) |
+| [Kettu Pulse 1.1.0](plugins/kettu-pulse/) | 灵动岛启停、外观、位置、展开与隐藏、提醒和会话信息 | [Windows x64 安装、编译与回滚](windows/kettu-pulse/) |
 
 Kettu Pulse 适配 Kettu 0.1.73。市场只导入插件目录，Windows 端需要单独编译和启动。仓库仅包含源码、说明和模拟数据预览。

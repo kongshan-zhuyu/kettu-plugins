@@ -5,9 +5,26 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     $out = Join-Path $PSScriptRoot 'out'
     [System.IO.Directory]::CreateDirectory($out) | Out-Null
-    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /out:out\KettuPulse.exe @refs Pulse.cs Monitor.cs PluginControl.cs Checks.cs
+    # Set awareness before WPF initializes, including when Main belongs to a Window.
+    @'
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity name="KettuPulse" version="1.1.0.0" processorArchitecture="amd64" type="win32" />
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security><requestedPrivileges>
+      <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+    </requestedPrivileges></security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2,PerMonitor</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+'@ | Set-Content -LiteralPath "$out\pulse.manifest" -Encoding ASCII
+    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:out\pulse.manifest /out:out\KettuPulse.exe @refs Pulse.cs Monitor.cs PluginControl.cs Checks.cs
     if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
-    $test = Start-Process -FilePath "$out\KettuPulse.exe" -WorkingDirectory $out -ArgumentList '--test' -PassThru -Wait -WindowStyle Hidden
+    $test = Start-Process -FilePath "$out\KettuPulse.exe" -WorkingDirectory $out -ArgumentList '--test','..\..\..\plugins\kettu-pulse\plugin.json' -PassThru -Wait -WindowStyle Hidden
     if (Test-Path -LiteralPath "$out\checks.txt") { Get-Content -LiteralPath "$out\checks.txt" -Encoding UTF8 }
     if ($test.ExitCode -ne 0) { throw "Offline checks failed ($($test.ExitCode))" }
 } finally {

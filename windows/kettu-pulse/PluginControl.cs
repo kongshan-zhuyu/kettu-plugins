@@ -36,7 +36,12 @@ sealed class PluginControl {
 
     internal sealed class Options {
         public string Id;
-        public bool OnlyAlerts, Bottom;
+        public bool OnlyAlerts, Bottom, HideFullscreen, Sound;
+        public bool HoverExpand=true, HideIdle=true, NotifyEnd=true, NotifyWaiting=true;
+        public bool ShowModel=true, ShowDuration=true, ShowPlan=true, ShowSessions=true, ShowSource=true;
+        public string Style="pill", Size="normal", Align="center", Monitor="primary";
+        public int Opacity=100, CollapseSeconds=6;
+        public double Scale { get { return Size=="small" ? .86 : Size=="large" ? 1.2 : 1; } }
     }
 
     static object Field(Map map, string key) {
@@ -44,10 +49,17 @@ sealed class PluginControl {
         return map != null && map.TryGetValue(key, out value) ? value : null;
     }
 
-    static bool Flag(Map values, string key) {
-        if (!values.ContainsKey(key)) return false;
+    static bool Flag(Map values, string key, bool fallback=false) {
+        if (!values.ContainsKey(key)) return fallback;
         if (!(values[key] is bool)) throw new InvalidDataException();
         return (bool)values[key];
+    }
+
+    static string Choice(Map values, string key, params string[] choices) {
+        if (!values.ContainsKey(key)) return choices[0];
+        string value=values[key] as string;
+        if (Array.IndexOf(choices,value)<0) throw new InvalidDataException();
+        return value;
     }
 
     Options Parse(Map root) {
@@ -70,7 +82,20 @@ sealed class PluginControl {
                 return null;
         } else if (Field(source, "kind") as string != "github" || Field(source, "url") as string != Github)
             return null;
-        return new Options { Id = id, OnlyAlerts = Flag(values, "onlyAlerts"), Bottom = Flag(values, "bottom") };
+        return new Options {
+            Id=id, OnlyAlerts=Flag(values,"onlyAlerts"), Bottom=Flag(values,"bottom"),
+            Style=Choice(values,"style","pill","notch"), Size=Choice(values,"size","normal","small","large"),
+            Opacity=int.Parse(Choice(values,"opacity","100","85","70")),
+            Align=Choice(values,"align","center","left","right"),
+            Monitor=Choice(values,"monitor","primary","cursor","foreground"),
+            CollapseSeconds=int.Parse(Choice(values,"collapseSeconds","6","3","10")),
+            HoverExpand=Flag(values,"hoverExpand",true), HideIdle=Flag(values,"hideIdle",true),
+            HideFullscreen=Flag(values,"hideFullscreen"), Sound=Flag(values,"sound"),
+            NotifyEnd=Flag(values,"notifyEnd",true), NotifyWaiting=Flag(values,"notifyWaiting",true),
+            ShowModel=Flag(values,"showModel",true), ShowDuration=Flag(values,"showDuration",true),
+            ShowPlan=Flag(values,"showPlan",true), ShowSessions=Flag(values,"showSessions",true),
+            ShowSource=Flag(values,"showSource",true)
+        };
     }
 
     // No caching across polls. A removed, locked or unreadable record must pause Pulse.
