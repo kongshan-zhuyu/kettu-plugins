@@ -2,8 +2,11 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-pulse",
   "displayName": "Kettu Pulse",
-  "version": "1.1.0",
-  "description": "设置 Windows 灵动岛的外观、位置、提醒和会话信息。需另行启动 1.1.0 版 KettuPulse.exe。停用后清空显示并停止读取任务快照。",
+  "version": "1.1.1",
+  "description": "为 Windows x64 悬浮条设置位置、外观、会话进度和审批提醒。市场仅提供设置，需从 GitHub 下载并手动启动 KettuPulse.exe 1.1.1。社区安装首次使用须在托盘绑定来源。",
+  "author": { "name": "kongshan-zhuyu" },
+  "license": "MIT",
+  "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/tree/main/plugins/kettu-pulse",
   "extensions": {
     "sh.kettu": {
       "format": 1,

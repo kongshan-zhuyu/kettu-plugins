@@ -2,10 +2,13 @@
 *
 !/.gitignore
 !/README.md
+!/LICENSE
+!/pulse-guide.png
 !/plugins/
 !/plugins/kettu-pulse/
 !/plugins/kettu-pulse/plugin.json
 !/plugins/kettu-pulse/README.md
+!/plugins/kettu-pulse/LICENSE
 !/plugins/kettu-pulse/assets/
 !/plugins/kettu-pulse/assets/icon.png
 !/windows/

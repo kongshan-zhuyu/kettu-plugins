@@ -281,6 +281,8 @@ partial class Pulse : Window {
         positionItem=Item("切换位置   中 → 右 → 左",delegate{position=position=="center"?"right":position=="right"?"left":"center";});
         demoItem=Item("演示通知（9 秒）",delegate{demoUntil=Now+9;});
         menu.Items.Add(new Forms.ToolStripSeparator());
+        Item("绑定社区来源…",BindMarket);
+        Item("解绑社区来源",UnbindMarket);
         loginItem=Item("登录时启动（当前用户）",Login.Toggle);
         Item("退出 Kettu Pulse",delegate{Application.Current.Shutdown();});
         menu.Opening+=delegate{
@@ -302,6 +304,51 @@ partial class Pulse : Window {
         MouseWheel+=(sender,e)=>{if(ui.expanded && ui.Pages>1)TurnPage(e.Delta>0?-1:1);};
         MouseRightButtonUp+=delegate{menu.Show(Forms.Cursor.Position);};
         timer.Interval=TimeSpan.FromMilliseconds(50);timer.Tick+=delegate{Refresh();};timer.Start();Refresh();
+    }
+    static bool ConfirmSource(string message){
+        return Forms.MessageBox.Show(message,"Kettu Pulse",Forms.MessageBoxButtons.YesNo,
+            Forms.MessageBoxIcon.Question,Forms.MessageBoxDefaultButton.Button2)==Forms.DialogResult.Yes;
+    }
+    void BindMarket(){
+        using(var form=new Forms.Form()){
+            form.Text="Kettu Pulse · 绑定社区来源";
+            form.AutoScaleMode=Forms.AutoScaleMode.Font;
+            form.FormBorderStyle=Forms.FormBorderStyle.FixedDialog;
+            form.StartPosition=Forms.FormStartPosition.CenterScreen;
+            form.MaximizeBox=form.MinimizeBox=false;
+            form.ClientSize=new Drawing.Size(550,176);
+            var prompt=new Forms.Label{Left=16,Top=15,Width=520,Height=68,
+                Text="请仅从下方作者发布页复制以 kettu: 开头的完整绑定行。\r\n"+
+                    "github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v"+PluginControl.Version+
+                    "\r\n没有绑定行时请等待发布。GitHub 和本地安装无需绑定。"};
+            var input=new Forms.TextBox{Left=16,Top=84,Width=518,Height=35,Multiline=true,MaxLength=512};
+            var check=new Forms.Button{Left=318,Top=132,Width=104,Height=30,Text="核对来源"};
+            var cancel=new Forms.Button{Left=430,Top=132,Width=104,Height=30,Text="取消",DialogResult=Forms.DialogResult.Cancel};
+            form.Controls.AddRange(new Forms.Control[]{prompt,input,check,cancel});
+            form.CancelButton=cancel;
+            form.ActiveControl=input;
+            check.Click+=delegate{
+                bool cancelled=false;
+                bool saved=control.Bind(input.Text.Trim(),line=>{
+                    cancelled=!ConfirmSource("与已启用的社区安装匹配。请再次核对作者发布页。\r\n\r\n"+
+                        line+"\r\n\r\n确认信任此来源并替换本机绑定？");
+                    return !cancelled;
+                });
+                if(cancelled)return;
+                if(!saved){
+                    Forms.MessageBox.Show(form,"绑定失败。请检查绑定行、是否仅安装并启用了匹配版本，以及本地写入权限。","Kettu Pulse");
+                    return;
+                }
+                SyncPlugin(Now);
+                form.Close();
+            };
+            form.ShowDialog();
+        }
+    }
+    void UnbindMarket(){
+        if(!ConfirmSource("删除本机社区绑定？社区安装将暂停显示，Kettu 中的设置会保留。"))return;
+        if(!control.Unbind())Forms.MessageBox.Show("解绑失败，请检查绑定文件权限。","Kettu Pulse");
+        SyncPlugin(Now);
     }
     void TurnPage(int direction){
         if(options==null || ui.Pages<2)return;

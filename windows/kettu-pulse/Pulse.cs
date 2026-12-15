@@ -6,7 +6,7 @@ using System.Windows;
 using System.Windows.Media;
 using Options = PluginControl.Options;
 
-[assembly: System.Reflection.AssemblyVersion("1.1.0.1")]
+[assembly: System.Reflection.AssemblyVersion("1.1.1.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 public class Plan { public int done {get;set;} public int total {get;set;} }

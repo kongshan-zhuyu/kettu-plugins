@@ -8,7 +8,7 @@ try {
     # Set awareness before WPF initializes, including when Main belongs to a Window.
     @'
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity name="KettuPulse" version="1.1.0.1" processorArchitecture="amd64" type="win32" />
+  <assemblyIdentity name="KettuPulse" version="1.1.1.0" processorArchitecture="amd64" type="win32" />
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security><requestedPrivileges>
       <requestedExecutionLevel level="asInvoker" uiAccess="false" />
@@ -24,6 +24,13 @@ try {
 '@ | Set-Content -LiteralPath "$out\pulse.manifest" -Encoding ASCII
     & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:out\pulse.manifest /out:out\KettuPulse.exe @refs Pulse.cs Monitor.cs PluginControl.cs Checks.cs
     if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
+    $assembly = [Reflection.AssemblyName]::GetAssemblyName("$out\KettuPulse.exe")
+    $version = $assembly.Version.ToString()
+    $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo("$out\KettuPulse.exe").FileVersion
+    $manifestVersion = ([xml](Get-Content -LiteralPath "$out\pulse.manifest" -Raw)).assembly.assemblyIdentity.version
+    if ($assembly.ProcessorArchitecture -ne 'Amd64' -or $version -ne $fileVersion -or $version -ne $manifestVersion) {
+        throw 'Unexpected architecture or inconsistent assembly, file and manifest versions'
+    }
     $test = Start-Process -FilePath "$out\KettuPulse.exe" -WorkingDirectory $out -ArgumentList '--test','..\..\..\plugins\kettu-pulse\plugin.json' -PassThru -Wait -WindowStyle Hidden
     if (Test-Path -LiteralPath "$out\checks.txt") { Get-Content -LiteralPath "$out\checks.txt" -Encoding UTF8 }
     if ($test.ExitCode -ne 0) { throw "Offline checks failed ($($test.ExitCode))" }

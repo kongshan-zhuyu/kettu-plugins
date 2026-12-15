@@ -1,29 +1,34 @@
-# Kettu Pulse 1.1.0
+# Kettu Pulse 1.1.1 · Windows 伴随程序
 
-适用于 Windows 10（1703 及以上）或 Windows 11 的 x64 伴随程序。使用 .NET Framework 4.8 和 WPF，普通用户即可运行。Kettu 0.1.73 的市场插件管理显示设置，托盘程序负责悬浮条。市场不会自动安装或更新 EXE。
+在 Windows 桌面查看 Kettu 的会话进度和待处理请求。市场插件只提供 19 项设置。请单独下载、校验并手动启动 `KettuPulse.exe`。
 
-1.1.0 的模拟图由下面的构建命令生成。可在输出目录查看贴顶简条、运行详情、多会话列表和本轮结束提醒。源码目录下的 `preview.png` 是 1.0.0 的历史预览。
+支持 Windows 10（1703 及以上）或 Windows 11 x64，需 .NET Framework 4.8。按 Kettu 0.1.73、0.1.74 的内部 v1 状态格式适配，其他宿主版本需重新验证。EXE 以普通用户权限运行，使用 WPF，不需要管理员权限。
 
-## 编译与检查
+![1.1.1 模拟预览，从上到下是贴顶简条、运行详情、含其他会话的授权请求和本轮结束提醒](preview.png)
 
-在仓库根目录运行以下命令。
+## 首次安装
+
+1. 打开作者的 [1.1.1 发布页](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.1.1)，核对仓库 `kongshan-zhuyu/kettu-plugins` 和标签 `kettu-pulse-v1.1.1`。如社区条目还在审核或缺少绑定行，请等待上架，或使用 [GitHub 插件目录](https://github.com/kongshan-zhuyu/kettu-plugins/tree/main/plugins/kettu-pulse) 导入。已有安装请沿用原来源。
+2. 在 Kettu 市场安装并启用匹配的 1.1.1 插件。社区用户先核对发布页的条目 ID、发布者和插件标识。只保留一个来源，即便其他副本已停用也可能导致冲突。
+3. 下载 [KettuPulse.exe](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.1.1/KettuPulse.exe) 和 [SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.1.1/SHA256SUMS.txt)，在下载目录打开 PowerShell 核对文件。
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\kettu-pulse\build.ps1
+Get-FileHash -LiteralPath .\KettuPulse.exe -Algorithm SHA256 | Select-Object -ExpandProperty Hash
+Get-Content -LiteralPath .\SHA256SUMS.txt
+Get-AuthenticodeSignature -LiteralPath .\KettuPulse.exe | Select-Object -ExpandProperty Status
 ```
 
-脚本使用系统自带的 64 位 C# 编译器，嵌入逐显示器 DPI 声明，再把仓库内的市场清单传给测试，逐项核对版本、默认值和可选值。输出位于 `windows\kettu-pulse\out\`，包含 EXE、应用清单、`checks.txt` 和模拟渲染图 `preview.png`、`list-preview.png`。
+**此版本未加 Windows 数字签名**（`NotSigned`）。SHA256 应与校验文件中对应的 64 位十六进制值一致。校验值不能证明发布者身份。若来源存疑、校验失败或系统阻止运行，请停止安装，勿关闭安全防护。
 
-单独复测时在输出目录执行 `.\KettuPulse.exe --test ..\..\..\plugins\kettu-pulse\plugin.json`。省略清单路径可只测桌面端。报告和模拟预览图会覆盖当前工作目录下的同名文件。
+将通过校验的 EXE 放到固定目录，例如 `%LOCALAPPDATA%\Programs\KettuPulse\`，双击启动。同一 Windows 会话内多余实例会退出。市场不会自动安装或更新这个程序。
 
-检查使用临时插件记录和合成快照，覆盖旧设置、暂停与恢复、并发会话、待处理优先级、提醒时长、全屏判断、屏幕回退和缩放。测试会在当前桌面的各个显示器间移动完全透明且不激活的窗口，核对实际 DPI、窗口和绘制区域。无需联网或启动 Kettu，不读真实任务，不显示托盘，不播放声音，不更改登录启动项。
+### 社区用户首次绑定
 
-## 安装和升级
+1. 只从上述作者发布页正文复制整行 `kettu:<条目ID> @<发布者>/kettu-pulse`。此处尖括号内是占位说明。请勿使用评论或同名插件提供的信息。
+2. 右键通知区域的狐狸图标，选择「绑定社区来源…」，粘贴后点击「核对来源」。对照发布页再次确认 ID 和发布者，选择「是」。
+3. 保持 Kettu 运行，右键托盘选择「演示通知（9 秒）」。更改尺寸后再次演示。停用插件后约一秒内应清屏并暂停，启用后可以再次演示。空闲时默认隐藏。
 
-1. 在「市场 → 已安装」中找到 Kettu Pulse。已有 GitHub 安装时沿用原来源更新，首次使用时通过 [GitHub 插件目录](https://github.com/kongshan-zhuyu/kettu-plugins/tree/main/plugins/kettu-pulse) 导入。不要重复导入本地副本。
-2. 确认插件已启用。若有旧版，在托盘选择「退出 Kettu Pulse」，确认旧进程退出后先备份旧 EXE。
-3. 将测试通过的 EXE 复制到 `%LOCALAPPDATA%\Programs\KettuPulse\KettuPulse.exe`，缺少目录时先创建。双击启动，或使用已指向此位置的开始菜单快捷方式。同一 Windows 会话内再次启动会退出多余实例。
-4. 右键托盘狐狸图标选择演示。市场停用插件后，约一秒内应隐藏浮条、取消演示并显示托盘暂停提示。再次启用后可以重新演示。试着切换大小、位置或底部显示，核对市场设置是否生效。
+**GitHub 和旧本地安装无需绑定**，从第 3 步验证即可。若演示不可用，请检查市场是否只有一个安装、版本和启用状态是否正确。绑定文件损坏时可以「解绑社区来源」后重新绑定。切勿编辑 Kettu 状态文件。
 
 ## 设置和交互
 
@@ -37,14 +42,40 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\kettu-pulse\bu
 
 ## 数据和限制
 
-只读 `%APPDATA%\Kettu\state\` 下的两个 v1 文件。对 `kettu-plugins.json`（上限 4 MiB）核对来源、安装 ID 和插件名，兼容 1.0.0 的固定本机目录及旧设置。未保存的设置使用清单默认值。显式空值、错误类型或未知选项会暂停显示，可在市场重新选择有效值。插件停用、卸载、两种来源并存或配置读取失败时清屏并停止读取任务，保留托盘和开关轮询。恢复唯一有效安装并启用后自动重新读取。
+程序检查当前 Windows 会话中的 Kettu 进程、窗口及显示器信息。点击浮条时会尝试唤起正在运行的 Kettu。仅在用户确认后，程序将社区绑定行以 JSON 字符串保存到 `%LOCALAPPDATA%\KettuPulse\market-binding.json`。解绑删除该文件，保留市场设置。程序离线核对来源，信任依据是你核对过的发布页和本机文件，不能防范本机同权限进程篡改。
+
+| 来源 | 识别条件 |
+| --- | --- |
+| 社区 | 已绑定的 10 位小写 Base32 条目 ID、`@发布者/kettu-pulse`、非开发安装、条目修订号和插件版本均为 1.1.1。安装键与记录 ID 必须同为 `p` 加 `kettu:<条目ID>` 的 UTF-8 SHA256 前 12 位小写十六进制。 |
+| GitHub | 作者仓库 `main` 分支的 `plugins/kettu-pulse` 目录 URL 和对应安装 ID。 |
+| 旧本地安装 | 仅 `%LOCALAPPDATA%\Programs\KettuPulse\plugin` 与对应安装 ID。 |
+
+程序只读 `%APPDATA%\Kettu\state\` 下的两个 v1 文件。对 `kettu-plugins.json`（上限 4 MiB）核对来源、安装 ID 和插件名，兼容 1.0.0 的固定本机目录及旧设置。未保存的设置使用清单默认值。显式空值、错误类型或未知选项会暂停显示，可在市场重新选择有效值。插件停用、卸载、多来源并存或配置读取失败时清屏并停止读取任务，保留托盘和开关轮询。恢复唯一有效安装并启用后自动重新读取。
 
 启用且检测到 Kettu 运行时才读取 `island-snapshot.json`（上限 2 MiB）。检查每台主机与全局的运行、待处理、未读计数，缺失或不一致的快照不会触发结束提示或提示音。主卡和列表仅显示可识别的模型基础名称、常见变体和符合格式的日期，省略未知后缀和私人别名。不显示项目名、主机名、会话 ID 或原始活动文本，不记录快照或上传数据。投屏前仍可按需关闭信息显示。文件结构和安装 ID 算法属于内部实现，Kettu 升级后需要复查。
 
 v1 缺少可靠的工具调用开始时间和结果，不能用任务时长或文件时间判断卡住或成败。当前接口也不支持通知接管、配对管理、更新和额度预警、步骤正文、子智能体明细、定位或新建会话、直接审批。
 
-## 回滚和移除
+## 更新、回滚与移除
 
-回滚前，如不再需要登录自启，先在新版托盘取消勾选。然后退出托盘程序，停用插件，将备份的 EXE 还原到原路径并核对文件哈希。重新启用原 GitHub 条目，启动旧版并检查托盘演示。1.0.0 只读取「仅在待处理或结束时显示」和「靠屏幕底部显示」，会忽略 1.1.0 的新增设置。若需回退清单，在原仓库恢复对应版本的插件目录后从同一来源更新。
+- **更新**。记下设置。如需换路径，先取消登录自启。右键托盘选择「退出 Kettu Pulse」，确认进程退出，备份旧 EXE 及校验信息。沿原来源更新插件，校验同版 EXE 后替换并启动，按发布说明核对绑定和演示。
+- **回滚**。先退出程序并停用插件，恢复原来源的配套插件和校验过的 EXE，再启用并测试。1.1.0 及更早的 EXE 不支持社区绑定，1.0.0 只读取仅提醒和底部显示。无法恢复匹配的版本时请保持停用。
+- **卸载**。先取消登录自启，选择「解绑社区来源」，然后退出托盘程序。在市场卸载插件，再删除 EXE 和自己创建的快捷方式。无需删除 Kettu 的状态目录。
 
-彻底移除时先取消登录自启，再退出托盘、卸载市场插件，移除对应 EXE 和已有快捷方式。保留仍需要的备份。
+## 编译与检查
+
+在仓库根目录运行以下命令。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\kettu-pulse\build.ps1
+```
+
+脚本使用系统自带的 64 位 C# 编译器，嵌入逐显示器 DPI 声明并检查 AMD64 架构、程序集、文件与 Win32 清单版本（1.1.1.0），再把仓库内的市场清单传给测试，逐项核对版本、默认值和可选值。输出位于 `windows\kettu-pulse\out\`，包含 EXE、应用清单、`checks.txt` 和模拟渲染图 `preview.png`、`list-preview.png`。
+
+单独复测时在输出目录执行 `.\KettuPulse.exe --test ..\..\..\plugins\kettu-pulse\plugin.json`。省略清单路径可只测桌面端。报告和模拟预览图会覆盖当前工作目录下的同名文件。
+
+检查使用临时插件记录和合成快照，覆盖社区绑定、错绑与冒名、多来源冲突、禁用、卸载、损坏数据、旧设置、模型名称与隐私、暂停与恢复、并发会话、待处理优先级、提醒时长、全屏判断、屏幕回退和缩放。测试会在当前桌面的各个显示器间移动完全透明且不激活的窗口，核对实际 DPI、窗口和绘制区域。无需联网或启动 Kettu，不读真实任务，不显示托盘，不播放声音，不更改登录启动项。
+
+## 许可
+
+本项目的自有代码和模拟预览采用 [MIT 许可证](../../LICENSE)。Kettu Pulse 是独立社区项目，未捆绑官方 macOS 实现。

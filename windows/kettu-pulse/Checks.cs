@@ -260,7 +260,7 @@ class Checks {
             && (int)extension["format"]==1 && settings.Count==19,"manifest identity, version and setting count");
         string file=Path.GetTempFileName();
         try{
-            var gate=new PluginControl(file,Path.GetTempPath());
+            var gate=new PluginControl(file,Path.GetTempPath(),file+".binding");
             var values=new Map();
             var plugins=new Map();
             plugins[gate.GithubId]=new {id=gate.GithubId,source=new {kind="github",url=PluginControl.Github},
@@ -302,6 +302,7 @@ class Checks {
         try{
             if(manifest!=null)Manifest(manifest);
             Pulse.CheckControl();
+            Pulse.CheckCommunity();
             Check(Frame(true,Pulse.Demo(0)).Valid,"simulated schema v1");
             Transitions();Counters();ModelPrivacy();
             Layout();
@@ -318,7 +319,7 @@ partial class Pulse {
         string file=Path.GetTempFileName();
         Pulse window=null;
         try {
-            var gate=new PluginControl(file,Path.Combine(Path.GetTempPath(),"PulseMock","plugin"));
+            var gate=new PluginControl(file,Path.Combine(Path.GetTempPath(),"PulseMock","plugin"),file+".binding");
             int reads=0;
             window=new Pulse(gate,delegate(double t){
                 reads++;
@@ -336,6 +337,7 @@ partial class Pulse {
             entries["p000000000000"]=record(true,defaults);
             save();window.SyncPlugin(0);
             Checks.Check(reads==0 && !window.demoItem.Enabled,"other plugin ID ignored");
+            entries.Clear();
             entries[gate.LocalId]=record(true,new {});
             save();window.SyncPlugin(1);
             Checks.Check(reads==1 && !window.bottom && !window.onlyAlerts && window.demoItem.Enabled,"local enabled with defaults");
@@ -415,6 +417,115 @@ partial class Pulse {
             window.CheckManual();
         } finally {
             File.Delete(file);
+            if(window!=null){window.Cleanup();window.Close();}
+        }
+    }
+
+    // Synthetic listing only. Key computed independently with Node's crypto.createHash.
+    internal static void CheckCommunity(){
+        const string listing="abcdefgh23", key="p45c1cf6d0d18", origin="@test-only/kettu-pulse";
+        const string line="kettu:"+listing+" "+origin;
+        string file=Path.GetTempFileName(), binding=file+".binding";
+        var gate=new PluginControl(file,Path.GetTempPath(),binding);
+        int reads=0;
+        Pulse window=null;
+        try{
+            window=new Pulse(gate,delegate(double t){
+                reads++;
+                window.state.Next(Checks.Frame(true,Demo(0)),t,window.options);
+            });
+            var json=new JavaScriptSerializer();
+            var contents=new Map{{"name","kettu-pulse"},{"version","1.1.1"}};
+            var source=new Map{{"kind","kettu"},{"id",listing}};
+            var record=new Map{{"id",key},{"source",source},{"development",false},{"enabled",true},
+                {"origin",origin},{"revision","1.1.1"},{"contents",contents},{"values",new {bottom=true,showModel=false}}};
+            var plugins=new Map{{key,record}};
+            Action save=delegate{File.WriteAllText(file,json.Serialize(new {version=1,plugins}));};
+            Action<string> paused=reason=>{
+                int before=reads;
+                window.SyncPlugin(0);window.SyncPlugin(1);
+                Checks.Check(reads==before && window.options==null && window.state.current==null &&
+                    window.ui.job==null && window.ui.others.Length==0 && window.demoUntil==0 &&
+                    !window.demoItem.Enabled && !window.IsVisible,"community pauses: "+reason);
+            };
+            Func<string,bool> accept=value=>true;
+            save();
+            paused("unbound despite exact name");
+            int prompts=0;
+            foreach(string wrong in new[]{line+" extra",line+"\n",line.ToUpperInvariant(),"kettu:abcdefgh24 "+origin,
+                "kettu:abcdefgh01 "+origin,line.Replace("test-only","wrong"),line.Replace("pulse","other")}){
+                Checks.Check(!gate.Bind(wrong,value=>{prompts++;return true;}),"bad binding rejected "+wrong.Trim());
+            }
+            Checks.Check(prompts==0 && !gate.Bind(line,value=>false) && !File.Exists(binding),"no implicit trust or write on cancel");
+            Checks.Check(!gate.Bind(line,value=>{record["enabled"]=false;save();return true;}) &&
+                !File.Exists(binding) && !gate.Bind(line,accept),"disabled before or during confirmation");
+            record["enabled"]=true;save();
+            Checks.Check(gate.Bind(line,value=>value==line) && File.ReadAllText(binding)==json.Serialize(line),
+                "confirmed binding saves only public source");
+            window.SyncPlugin(2);
+            Checks.Check(reads==1 && window.options.Id==key && window.bottom && !window.options.ShowModel &&
+                window.Present(2,false),"bound community reads settings and synthetic frame");
+            window.demoUntil=30;
+            record["enabled"]=false;save();paused("disabled clears active demo and task");
+            record["enabled"]=true;save();window.SyncPlugin(3);
+            Checks.Check(reads==2 && window.state.current!=null && window.demoUntil==0,"community resumes fresh");
+            plugins.Clear();save();paused("uninstalled");
+            plugins["p000000000000"]=record;save();paused("incorrect derived key");
+            plugins.Clear();plugins[key]=record;
+            Action<Map,string,object> reject=(map,field,bad)=>{
+                object old=map[field];map[field]=bad;save();paused("invalid "+field+" "+bad);map[field]=old;
+            };
+            reject(record,"id","p000000000000");
+            reject(record,"origin","@other/kettu-pulse");
+            reject(record,"origin","@TEST-ONLY/kettu-pulse");
+            reject(record,"origin",origin+"-fake");
+            reject(record,"development",true);
+            reject(record,"development","false");
+            reject(record,"revision","1.1.0");
+            reject(record,"enabled","true");
+            reject(record,"values",null);
+            reject(record,"values",new object[0]);
+            reject(record,"values",new {showModel="true"});
+            reject(record,"values",new {opacity="20"});
+            reject(source,"kind","github");
+            reject(source,"id","abcdefgh24");
+            reject(contents,"name","unrelated");
+            reject(contents,"version","1.1.2");
+            plugins[gate.GithubId]=new {id=gate.GithubId,source=new {kind="github",url=PluginControl.Github},
+                enabled=true,contents,values=new {}};
+            save();paused("GitHub plus community");
+            Checks.Check(!gate.Bind(line,accept),"ambiguous rebind refused");
+            record["enabled"]=false;save();paused("disabled community plus GitHub");
+            File.Delete(binding);paused("unbound disabled community plus GitHub");
+            plugins.Remove(gate.GithubId);
+            record["enabled"]=true;save();
+            Checks.Check(gate.Bind(line,accept),"bind after removing conflicting source");
+            plugins[gate.LocalId]=new {id=gate.LocalId,source=new {kind="local",path=gate.Local},
+                enabled=false,contents,values=new {}};
+            save();paused("disabled local plus community");
+            plugins.Remove(gate.LocalId);
+            plugins["p000000000000"]=new {source=new {kind="kettu",id="abcdefgh24"},contents,enabled=false};
+            save();paused("second lookalike even disabled");
+            plugins["p000000000000"]=new {source=new {kind="github",url="https://github.com/example/fake"},contents,enabled=true};
+            save();paused("unknown GitHub fork with identical package name");
+            plugins["p000000000000"]=new {source=new {kind="kettu",id="abcdefgh24"},contents=new {name="unrelated"}};
+            save();window.SyncPlugin(4);
+            Checks.Check(reads==3 && window.options.Id==key,"unrelated community plugin ignored");
+            using(File.Open(binding,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){paused("binding locked");}
+            File.WriteAllText(binding,"{");paused("binding corrupt");
+            File.WriteAllText(binding,new string('x',513));paused("binding too large");
+            File.WriteAllText(binding,json.Serialize("kettu:abcdefgh24 "+origin));paused("different bound ID");
+            Checks.Check(gate.Bind(line,accept) && gate.Read()!=null,"atomic replacement of stale binding");
+            File.WriteAllBytes(file,new byte[]{0xff});paused("invalid UTF-8");
+            File.WriteAllText(file,"{");paused("broken state");
+            using(var output=File.Create(file)){output.SetLength(4194305);}
+            paused("oversized state");
+            save();window.SyncPlugin(5);
+            Checks.Check(reads==4 && gate.Unbind() && !File.Exists(binding),"unbind removes only local binding");
+            paused("unbound again");
+            Checks.Check(File.Exists(file) && gate.Unbind(),"idempotent unbind preserves installer state");
+        }finally{
+            File.Delete(binding);File.Delete(file);
             if(window!=null){window.Cleanup();window.Close();}
         }
     }

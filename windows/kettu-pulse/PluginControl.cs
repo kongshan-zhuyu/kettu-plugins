@@ -2,16 +2,31 @@ using System;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using Map = System.Collections.Generic.Dictionary<string,object>;
 
-// Kettu 0.1.73 internal format. Never select by display name or launch a path from state.
+// Kettu 0.1.73/74 internal format. Never select by display name or launch a path from state.
 sealed class PluginControl {
     internal const string Github = "https://github.com/kongshan-zhuyu/kettu-plugins/tree/main/plugins/kettu-pulse";
     internal readonly string Local, LocalId, GithubId;
-    readonly string file;
+    readonly string file, bindingFile;
+    internal static readonly string Version = typeof(PluginControl).Assembly.GetName().Version.ToString(3);
 
-    internal PluginControl(string stateFile, string folder) {
+    // Copy only from the author's release. Never infer trust from the install itself.
+    sealed class Binding {
+        internal readonly string Listing, Origin, Key;
+        internal Binding(string line) {
+            var match = Regex.Match(line, @"\Akettu:([a-z2-7]{10}) (@[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?/kettu-pulse)\z");
+            if (!match.Success) throw new InvalidDataException();
+            Listing = match.Groups[1].Value;
+            Origin = match.Groups[2].Value;
+            Key = Id("kettu:" + Listing);
+        }
+    }
+
+    internal PluginControl(string stateFile, string folder, string bindingPath) {
+        bindingFile = bindingPath;
         file = stateFile;
         Local = Path.GetFullPath(folder).TrimEnd('\\');
         LocalId = Id("local:" + Local.ToLowerInvariant());
@@ -19,14 +34,15 @@ sealed class PluginControl {
     }
 
     internal static PluginControl Installed() {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return new PluginControl(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                          "Kettu", "state", "kettu-plugins.json"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                         "Programs", "KettuPulse", "plugin"));
+            Path.Combine(local, "Programs", "KettuPulse", "plugin"),
+            Path.Combine(local, "KettuPulse", "market-binding.json"));
     }
 
-    // Matches Kettu's SHA-256 sourceKey for these two supported sources.
+    // Matches Kettu's SHA-256 sourceKey for the supported sources.
     static string Id(string key) {
         using (var sha = SHA256.Create()) {
             var bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(key));
@@ -62,12 +78,33 @@ sealed class PluginControl {
         return value;
     }
 
-    Options Parse(Map root) {
+    // Count before looking at enabled. An unbound lookalike can block a conflicting
+    // installation, but can never authorize a snapshot read.
+    string UniqueSource(Map plugins, Binding binding) {
+        string selected = null;
+        foreach (var pair in plugins) {
+            var record = pair.Value as Map;
+            var source = Field(record, "source") as Map;
+            var contents = Field(record, "contents") as Map;
+            string origin = Field(record, "origin") as string;
+            bool sameName = Field(contents, "name") as string == "kettu-pulse";
+            bool community = Field(source, "kind") as string == "kettu" &&
+                ((origin != null && origin.EndsWith("/kettu-pulse", StringComparison.Ordinal)) ||
+                 (binding != null && Field(source, "id") as string == binding.Listing));
+            if (!sameName && !community && pair.Key != LocalId && pair.Key != GithubId &&
+                (binding == null || pair.Key != binding.Key)) continue;
+            if (selected != null) return null;
+            selected = pair.Key;
+        }
+        return selected;
+    }
+
+    Options Parse(Map root, Binding binding) {
         if (!Object.Equals(Field(root, "version"), 1)) return null;
         var plugins = Field(root, "plugins") as Map;
-        if (plugins == null || plugins.ContainsKey(LocalId) == plugins.ContainsKey(GithubId)) return null;
-        bool local = plugins.ContainsKey(LocalId);
-        string id = local ? LocalId : GithubId;
+        if (plugins == null) return null;
+        string id = UniqueSource(plugins, binding);
+        if (id == null) return null;
         var record = plugins[id] as Map;
         var source = Field(record, "source") as Map;
         var contents = Field(record, "contents") as Map;
@@ -75,13 +112,21 @@ sealed class PluginControl {
         if (!Object.Equals(Field(record, "enabled"), true) || values == null ||
             Field(record, "id") as string != id || Field(contents, "name") as string != "kettu-pulse")
             return null;
-        if (local) {
+        if (id == LocalId) {
             var path = Field(source, "path") as string;
             if (Field(source, "kind") as string != "local" || path == null ||
                 !String.Equals(path.Replace('/', '\\').TrimEnd('\\'), Local, StringComparison.OrdinalIgnoreCase))
                 return null;
-        } else if (Field(source, "kind") as string != "github" || Field(source, "url") as string != Github)
-            return null;
+        } else if (id == GithubId) {
+            if (Field(source, "kind") as string != "github" || Field(source, "url") as string != Github)
+                return null;
+        } else if (binding == null || id != binding.Key ||
+                   Field(source, "kind") as string != "kettu" ||
+                   Field(source, "id") as string != binding.Listing ||
+                   Field(record, "origin") as string != binding.Origin ||
+                   !Object.Equals(Field(record, "development"), false) ||
+                   Field(record, "revision") as string != Version ||
+                   Field(contents, "version") as string != Version) return null;
         return new Options {
             Id=id, OnlyAlerts=Flag(values,"onlyAlerts"), Bottom=Flag(values,"bottom"),
             Style=Choice(values,"style","pill","notch"), Size=Choice(values,"size","normal","small","large"),
@@ -98,20 +143,66 @@ sealed class PluginControl {
         };
     }
 
-    // No caching across polls. A removed, locked or unreadable record must pause Pulse.
-    internal Options Read() {
+    static string ReadText(string path, int limit) {
+        using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)) {
+            if (input.Length > limit) throw new InvalidDataException();
+            using (var reader = new StreamReader(input, new UTF8Encoding(false, true), false))
+                return reader.ReadToEnd();
+        }
+    }
+
+    Binding LoadBinding() {
+        string text;
+        try { text = ReadText(bindingFile, 512); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        // Only accept the exact JSON string written here. No extra fields or loose JSON.
+        var json = new JavaScriptSerializer();
+        var line = json.DeserializeObject(text) as string;
+        if (line == null || text != json.Serialize(line)) throw new InvalidDataException();
+        return new Binding(line);
+    }
+
+    Options ReadState(Binding binding) {
+        const int limit = 4194304;
+        var json = new JavaScriptSerializer { MaxJsonLength = limit, RecursionLimit = 64 };
+        return Parse(json.DeserializeObject(ReadText(file, limit)) as Map, binding);
+    }
+
+    internal bool Bind(string line, Func<string,bool> confirm) {
         try {
-            const int limit = 4194304;
-            using (var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)) {
-                if (input.Length > limit) return null;
-                using (var reader = new StreamReader(input, new UTF8Encoding(false, true))) {
-                    var json = new JavaScriptSerializer { MaxJsonLength = limit, RecursionLimit = 64 };
-                    return Parse(json.DeserializeObject(reader.ReadToEnd()) as Map);
-                }
-            }
+            var binding = new Binding(line);
+            var active = ReadState(binding);
+            if (active == null || active.Id != binding.Key || !confirm(line)) return false;
+            // The installation could have changed while the confirmation was open.
+            active = ReadState(binding);
+            if (active == null || active.Id != binding.Key) return false;
+            Directory.CreateDirectory(Path.GetDirectoryName(bindingFile));
+            string temp = bindingFile + "." + Guid.NewGuid().ToString("N");
+            try {
+                File.WriteAllText(temp, new JavaScriptSerializer().Serialize(line), new UTF8Encoding(false));
+                if (File.Exists(bindingFile)) File.Replace(temp, bindingFile, null);
+                else File.Move(temp, bindingFile);
+            } finally { File.Delete(temp); }
+            return true;
         } catch (Exception ex) {
             if (ex is OutOfMemoryException) throw;
-            // Do not log state, which may contain private settings of other plugins.
+            return false;
+        }
+    }
+
+    internal bool Unbind() {
+        try { File.Delete(bindingFile); return true; }
+        catch (DirectoryNotFoundException) { return true; }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    // No caching across polls. Never log state or other plugins' private settings.
+    internal Options Read() {
+        try { return ReadState(LoadBinding()); }
+        catch (Exception ex) {
+            if (ex is OutOfMemoryException) throw;
             return null;
         }
     }
