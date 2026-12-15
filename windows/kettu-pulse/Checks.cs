@@ -32,7 +32,10 @@ class Checks {
             for(int i=0;i<4;i++){
                 var cap=new Capsule{job=Pulse.Demo(i==3?2:i==2?1:0),expanded=i==1||i==2,ended=i==3,
                     active=i==3?0:i==2?2:1,waiting=i==2?1:0,tick=.1,now=1124000,notch=i==0};
-                if(i==2)cap.others=Pulse.DemoOthers();
+                if(i==2){
+                    cap.others=Pulse.DemoOthers();
+                    cap.job.Number=1;cap.others[0].Number=2;cap.others[1].Number=3;
+                }
                 int w=(int)cap.CardWidth,h=(int)cap.CardHeight;
                 cap.Measure(new Size(w,h));cap.Arrange(new Rect(0,0,w,h));cap.UpdateLayout();
                 var part=new RenderTargetBitmap(2*w,2*h,192,192,PixelFormats.Pbgra32);
@@ -49,7 +52,7 @@ class Checks {
         var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(target));
         using(var stream=File.Create("preview.png"))png.Save(stream);
     }
-    static byte[] Draw(Capsule cap,double scale){
+    internal static byte[] Draw(Capsule cap,double scale){
         int w=(int)cap.CardWidth,h=(int)cap.CardHeight;
         cap.Width=w;cap.Height=h;
         cap.Measure(new Size(w,h));cap.Arrange(new Rect(0,0,w,h));
@@ -164,7 +167,7 @@ class Checks {
             var json=new JavaScriptSerializer();
             var index=json.Serialize(new {version=1,sessions=new[]{
                 new {id="two",title="整理项目周报"},new {id="one",title="修复灵动岛\n会话标题"},
-                new {id="third",title="检查组件库的深色主题和多屏缩放适配效果"},
+                new {id="third",title="检查深色主题和多屏缩放"},
                 new {id="unused",title="unused"}}});
             File.WriteAllText(path,index);
             var hidden=Draw(cap,1);
@@ -195,6 +198,12 @@ class Checks {
             File.WriteAllText(path,json.Serialize(new {version=1,sessions=invalid}));
             cap.titles.Update(path,7,cap.job,cap.others);
             Check(Draw(cap,1).SequenceEqual(hidden),"duplicate id, url and blank titles suppressed");
+            foreach(var text in new[]{@"C:\example\notes","sample@example.org","token = example","bearer example",new string('x',1025)}){
+                cap.titles.Clear();
+                File.WriteAllText(path,json.Serialize(new {version=1,sessions=new[]{new {id="one",title=text}}}));
+                cap.titles.Update(path,8,cap.job,cap.others);
+                Check(Draw(cap,1).SequenceEqual(hidden),"sensitive or oversized title suppressed");
+            }
             foreach(var bad in new[]{"{",index.Replace("\"version\":1","\"version\":2"),new string('x',4194305)}){
                 cap.titles.Clear();File.WriteAllText(path,bad);cap.titles.Update(path,9,cap.job,cap.others);
                 Check(Draw(cap,1).SequenceEqual(hidden),"invalid session index falls back");
@@ -373,6 +382,41 @@ class Checks {
 }
 
 partial class Pulse {
+    void CheckTitleSwitch(){
+        var first=Demo(0);
+        var second=Demo(0);second.sessionId="another";
+        var frame=Checks.Frame(true,first,second);
+        var remote=Demo(0);remote.hostId="paired";
+        frame.hosts=new[]{frame.hosts[0],new Host{id="paired",online=true,running=1,waiting=0,unread=0}};
+        frame.activeSessions=new[]{first,second,remote};frame.summary.running=3;
+        state.Next(frame,4,options);
+        File.WriteAllText(titleIndex,new JavaScriptSerializer().Serialize(new {version=1,sessions=new[]{
+            new {id=first.sessionId,title="整理周报"},new {id=second.sessionId,title="核对图表"}}}));
+        hover=true;
+        Checks.Check(!titlesItem.Checked && Present(4,false) && ui.expanded && ui.others.Length==2 &&
+            ui.Heading(first)=="Codex  #1" && ui.Heading(second)=="Codex  #2","multiple Codex private by default");
+        Func<byte[]> pixels=()=>{ui.now=1124000;ui.tick=0;return Checks.Draw(ui,1);};
+        var hidden=pixels();
+        titlesItem.PerformClick();
+        Checks.Check(File.ReadAllText(titlePreference)=="on" && Present(4,false) &&
+            ui.Heading(first)=="#1  整理周报" && ui.Heading(second)=="#2  核对图表" &&
+            ui.Heading(remote)=="Codex  #3" && !pixels().SequenceEqual(hidden),"tray opt-in titles, remote collision stays private");
+        titlesItem.PerformClick();
+        Checks.Check(File.ReadAllText(titlePreference)=="off" && pixels().SequenceEqual(hidden) &&
+            Present(4,false) && pixels().SequenceEqual(hidden),"tray off immediately restores private pixels and stays private");
+        titlesItem.PerformClick();
+        Present(4,false);
+        using(File.Open(titlePreference,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
+            Checks.Check(!SetTitles(false) && !titlesItem.Checked && pixels().SequenceEqual(hidden) &&
+                Present(4,false) && pixels().SequenceEqual(hidden),"write failure clears titles for current process");
+        }
+        titlesItem.PerformClick();
+        hover=false;
+        Checks.Check(Present(4,false) && !ui.expanded && ui.titles.Get(first)==null,"collapse clears title cache");
+        hover=true;
+        Checks.Check(Present(4,false) && ui.titles.Get(first)!=null,"expanded titles restored before disable");
+    }
+
     // Use the real gate and controls without starting timers or publishing a tray icon.
     internal static void CheckControl(){
         string file=Path.GetTempFileName();
@@ -383,7 +427,7 @@ partial class Pulse {
             window=new Pulse(gate,delegate(double t){
                 reads++;
                 window.state.Next(Checks.Frame(true,Demo(0)),t,window.options);
-            });
+            },file+".index",file+".preference");
             var json=new JavaScriptSerializer();
             var entries=new System.Collections.Generic.Dictionary<string,object>();
             Action save=delegate{File.WriteAllText(file,json.Serialize(new {version=1,plugins=entries}));};
@@ -408,11 +452,13 @@ partial class Pulse {
             entries[gate.LocalId]=record(true,defaults);
             save();window.SyncPlugin(4);
             Checks.Check(!window.onlyAlerts && !window.bottom,"settings reset");
+            window.CheckTitleSwitch();
             window.ui.job=window.state.current.activeSessions[0];
             window.ui.others=DemoOthers();window.demoUntil=100;window.stamp=9;
             entries[gate.LocalId]=record(false,defaults);
             save();window.SyncPlugin(5);window.SyncPlugin(6);
             Checks.Check(reads==4 && window.state.current==null && window.ui.others.Length==0 &&
+                window.ui.titles.Get(Demo(0))==null &&
                 window.ui.job==null && window.demoUntil==0 && window.stamp==-1 && !window.demoItem.Enabled,
                 "repeated disable clears tasks and demo, no snapshot reads");
             entries[gate.LocalId]=record(true,new {onlyAlerts=true,bottom=true});
@@ -475,7 +521,7 @@ partial class Pulse {
             save();window.SyncPlugin(24);
             window.CheckManual();
         } finally {
-            File.Delete(file);
+            File.Delete(file+".index");File.Delete(file+".preference");File.Delete(file);
             if(window!=null){window.Cleanup();window.Close();}
         }
     }
@@ -492,12 +538,14 @@ partial class Pulse {
             window=new Pulse(gate,delegate(double t){
                 reads++;
                 window.state.Next(Checks.Frame(true,Demo(0)),t,window.options);
-            });
+            },file+".index",file+".preference");
             var json=new JavaScriptSerializer();
-            var contents=new Map{{"name","kettu-pulse"},{"version","1.1.1"}};
+            const string release="1.1.2";
+            Checks.Check(PluginControl.Version==release,"community gate matches 1.1.2");
+            var contents=new Map{{"name","kettu-pulse"},{"version",release}};
             var source=new Map{{"kind","kettu"},{"id",listing}};
             var record=new Map{{"id",key},{"source",source},{"development",false},{"enabled",true},
-                {"origin",origin},{"revision","1.1.1"},{"contents",contents},{"values",new {bottom=true,showModel=false}}};
+                {"origin",origin},{"revision",release},{"contents",contents},{"values",new {bottom=true,showModel=false}}};
             var plugins=new Map{{key,record}};
             Action save=delegate{File.WriteAllText(file,json.Serialize(new {version=1,plugins}));};
             Action<string> paused=reason=>{
@@ -521,9 +569,15 @@ partial class Pulse {
             record["enabled"]=true;save();
             Checks.Check(gate.Bind(line,value=>value==line) && File.ReadAllText(binding)==json.Serialize(line),
                 "confirmed binding saves only public source");
+            record["revision"]=contents["version"]="1.1.1";save();
+            paused("older plugin with 1.1.2 EXE");
+            Checks.Check(!gate.Bind(line,accept),"cannot rebind an outdated community install");
+            record["revision"]=release;save();paused("plugin contents not yet updated");
+            contents["version"]=release;save();
             window.SyncPlugin(2);
             Checks.Check(reads==1 && window.options.Id==key && window.bottom && !window.options.ShowModel &&
-                window.Present(2,false),"bound community reads settings and synthetic frame");
+                window.Present(2,false) && File.ReadAllText(binding)==json.Serialize(line),
+                "upgrade to 1.1.2 resumes with original binding and settings");
             window.demoUntil=30;
             record["enabled"]=false;save();paused("disabled clears active demo and task");
             record["enabled"]=true;save();window.SyncPlugin(3);
@@ -540,7 +594,8 @@ partial class Pulse {
             reject(record,"origin",origin+"-fake");
             reject(record,"development",true);
             reject(record,"development","false");
-            reject(record,"revision","1.1.0");
+            reject(record,"revision","1.1.1");
+            reject(record,"revision","1.1.3");
             reject(record,"enabled","true");
             reject(record,"values",null);
             reject(record,"values",new object[0]);
@@ -549,7 +604,7 @@ partial class Pulse {
             reject(source,"kind","github");
             reject(source,"id","abcdefgh24");
             reject(contents,"name","unrelated");
-            reject(contents,"version","1.1.2");
+            reject(contents,"version","1.1.3");
             plugins[gate.GithubId]=new {id=gate.GithubId,source=new {kind="github",url=PluginControl.Github},
                 enabled=true,contents,values=new {}};
             save();paused("GitHub plus community");

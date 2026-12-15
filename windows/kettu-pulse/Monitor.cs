@@ -313,6 +313,7 @@ partial class Pulse : Window {
     MonitorState state=new MonitorState();
     readonly PluginControl control;
     readonly Action<double> pollSnapshot;
+    readonly string titleIndex, titlePreference;
     readonly Forms.ToolStripMenuItem alertsItem, bottomItem, positionItem, demoItem, listItem, loginItem, titlesItem;
     PluginControl.Options options;
     readonly Stopwatch clock=Stopwatch.StartNew();
@@ -342,10 +343,12 @@ partial class Pulse : Window {
         if(action!=null)m.Click+=delegate{action();};else m.Enabled=false;
         menu.Items.Add(m);return m;
     }
-    public Pulse() : this(PluginControl.Installed(), null) {}
-    Pulse(PluginControl plugin, Action<double> testPoll){
+    public Pulse() : this(PluginControl.Installed(),null,SessionTitles.IndexPath,SessionTitles.Preference) {}
+    Pulse(PluginControl plugin, Action<double> testPoll,string indexPath,string preferencePath){
         control=plugin;
         pollSnapshot=testPoll??Poll;
+        titleIndex=indexPath;
+        titlePreference=preferencePath;
         Title="Kettu Pulse";ShowInTaskbar=false;WindowStyle=WindowStyle.None;
         AllowsTransparency=true;Background=Brushes.Transparent;Topmost=true;ShowActivated=false;Focusable=false;
         ResizeMode=ResizeMode.NoResize;SizeToContent=SizeToContent.Manual;Width=238;Height=38;
@@ -369,7 +372,7 @@ partial class Pulse : Window {
         bottomItem=Item("靠屏幕底部显示",delegate{bottom=!bottom;});
         bottomItem.CheckOnClick=true;
         titlesItem=Item("展开时显示本机会话标题",ToggleTitles);
-        titlesItem.Checked=testPoll==null && SessionTitles.Enabled(SessionTitles.Preference);
+        titlesItem.Checked=SessionTitles.Enabled(titlePreference);
         positionItem=Item("切换位置   中 → 右 → 左",delegate{position=position=="center"?"right":position=="right"?"left":"center";});
         demoItem=Item("演示通知（9 秒）",delegate{demoUntil=Now+9;});
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -438,16 +441,19 @@ partial class Pulse : Window {
         }
     }
     void ToggleTitles(){
-        bool enable=!titlesItem.Checked;
-        try{
-            SessionTitles.Save(SessionTitles.Preference,enable);
-            titlesItem.Checked=enable;
-        }catch(Exception e){
-            if(!(e is IOException || e is UnauthorizedAccessException))throw;
-            if(!enable)titlesItem.Checked=false;
+        if(!SetTitles(!titlesItem.Checked))
             Forms.MessageBox.Show("无法保存偏好。下次启动前请检查标题显示设置。","Kettu Pulse");
-        }
+    }
+    bool SetTitles(bool enable){
+        // Clear the visible titles even if saving fails and a modal warning opens.
+        titlesItem.Checked=false;
         ui.titles.Clear();ui.InvalidateVisual();
+        try{
+            SessionTitles.Save(titlePreference,enable);
+            titlesItem.Checked=enable;
+            return true;
+        }catch(IOException){return false;}
+        catch(UnauthorizedAccessException){return false;}
     }
     void UnbindMarket(){
         if(!ConfirmSource("删除本机社区绑定？社区安装将暂停显示，Kettu 中的设置会保留。"))return;
@@ -596,7 +602,7 @@ partial class Pulse : Window {
             if(demo)ui.others=ended?Empty:DemoOthers();
             else ui.others=ended || job.SummaryOnly?state.jobs:state.jobs.Skip(1).ToArray();
         }
-        if(expand && !demo && titlesItem.Checked)ui.titles.Update(SessionTitles.IndexPath,t,job,ui.others);
+        if(expand && !demo && titlesItem.Checked)ui.titles.Update(titleIndex,t,job,ui.others);
         else ui.titles.Clear();
         if(ui.page>=ui.Pages)ui.page=0;
         ui.now=demo?1124000:DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
