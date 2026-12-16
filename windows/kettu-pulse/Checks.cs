@@ -540,8 +540,8 @@ partial class Pulse {
                 window.state.Next(Checks.Frame(true,Demo(0)),t,window.options);
             },file+".index",file+".preference");
             var json=new JavaScriptSerializer();
-            const string release="1.1.2";
-            Checks.Check(PluginControl.Version==release,"community gate matches 1.1.2");
+            const string release="1.1.3";
+            Checks.Check(PluginControl.Version==release,"community gate matches 1.1.3");
             var contents=new Map{{"name","kettu-pulse"},{"version",release}};
             var source=new Map{{"kind","kettu"},{"id",listing}};
             var record=new Map{{"id",key},{"source",source},{"development",false},{"enabled",true},
@@ -569,15 +569,15 @@ partial class Pulse {
             record["enabled"]=true;save();
             Checks.Check(gate.Bind(line,value=>value==line) && File.ReadAllText(binding)==json.Serialize(line),
                 "confirmed binding saves only public source");
-            record["revision"]=contents["version"]="1.1.1";save();
-            paused("older plugin with 1.1.2 EXE");
+            record["revision"]=contents["version"]="1.1.2";save();
+            paused("older plugin with 1.1.3 EXE");
             Checks.Check(!gate.Bind(line,accept),"cannot rebind an outdated community install");
             record["revision"]=release;save();paused("plugin contents not yet updated");
             contents["version"]=release;save();
             window.SyncPlugin(2);
             Checks.Check(reads==1 && window.options.Id==key && window.bottom && !window.options.ShowModel &&
                 window.Present(2,false) && File.ReadAllText(binding)==json.Serialize(line),
-                "upgrade to 1.1.2 resumes with original binding and settings");
+                "upgrade to 1.1.3 resumes with original binding and settings");
             window.demoUntil=30;
             record["enabled"]=false;save();paused("disabled clears active demo and task");
             record["enabled"]=true;save();window.SyncPlugin(3);
@@ -594,8 +594,8 @@ partial class Pulse {
             reject(record,"origin",origin+"-fake");
             reject(record,"development",true);
             reject(record,"development","false");
-            reject(record,"revision","1.1.1");
-            reject(record,"revision","1.1.3");
+            reject(record,"revision","1.1.2");
+            reject(record,"revision","1.1.4");
             reject(record,"enabled","true");
             reject(record,"values",null);
             reject(record,"values",new object[0]);
@@ -604,7 +604,7 @@ partial class Pulse {
             reject(source,"kind","github");
             reject(source,"id","abcdefgh24");
             reject(contents,"name","unrelated");
-            reject(contents,"version","1.1.3");
+            reject(contents,"version","1.1.4");
             plugins[gate.GithubId]=new {id=gate.GithubId,source=new {kind="github",url=PluginControl.Github},
                 enabled=true,contents,values=new {}};
             save();paused("GitHub plus community");
