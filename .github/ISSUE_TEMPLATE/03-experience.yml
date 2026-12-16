@@ -1,0 +1,14 @@
+name: 使用体验
+description: 聊聊 Kettu Pulse 哪儿用着不顺手，一句话也可以。
+title: "[Kettu Pulse][使用体验] "
+body:
+  - type: markdown
+    attributes:
+      value: 反馈内容会公开。请隐去文字和截图中的账号、会话标题、文件路径和密钥等敏感信息。
+  - type: textarea
+    id: experience
+    attributes:
+      label: 哪里用起来不习惯？
+      placeholder: 例如，我去点浏览器标签页时，经常不小心展开悬浮条。
+    validations:
+      required: true

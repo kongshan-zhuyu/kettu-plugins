@@ -18,6 +18,8 @@
 
 ## 首次安装
 
+> 安装失败时，可直接打开 **[问题反馈与建议](https://github.com/kongshan-zhuyu/kettu-plugins/issues/new/choose)**，无需启动 Kettu Pulse。
+
 需要 Windows 10（1703 及以上）或 Windows 11 的 x64 系统、.NET Framework 4.8 和 Kettu 桌面端。适配依据是 Kettu 0.1.73、0.1.74 的内部 v1 状态格式。宿主更新可能改变安装标识或快照格式，其他版本尚未确认兼容。
 
 ### 1. 选择一个插件来源

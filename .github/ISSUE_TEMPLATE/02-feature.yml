@@ -1,0 +1,19 @@
+name: 功能建议
+description: 说说你希望 Kettu Pulse 增加什么功能，解决什么问题。
+title: "[Kettu Pulse][功能建议] "
+body:
+  - type: markdown
+    attributes:
+      value: 反馈内容会公开。请隐去文字和截图中的账号、会话标题、文件路径和密钥等敏感信息。
+  - type: textarea
+    id: request
+    attributes:
+      label: 希望 Kettu Pulse 帮你做什么？
+      placeholder: 例如，希望能隐藏悬浮条一小时，到时自动恢复。
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 什么时候会用到这个功能？
+      placeholder: 例如，开会时要共享整个桌面，会后常常忘记重新打开悬浮条。

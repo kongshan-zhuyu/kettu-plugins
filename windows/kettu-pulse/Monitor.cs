@@ -379,6 +379,7 @@ partial class Pulse : Window {
         Item("绑定社区来源…",BindMarket);
         Item("解绑社区来源",UnbindMarket);
         loginItem=Item("登录时启动（当前用户）",Login.Toggle);
+        Item("问题反馈与建议",OpenFeedback);
         Item("退出 Kettu Pulse",delegate{Application.Current.Shutdown();});
         menu.Opening+=delegate{
             var login=Login.Read();
@@ -481,6 +482,34 @@ partial class Pulse : Window {
             }catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
         }
         return found;
+    }
+    static void OpenFeedback(){
+        const string url="https://github.com/kongshan-zhuyu/kettu-plugins/issues/new/choose";
+        try{
+            var browser=Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
+            if(browser!=null)browser.Dispose();
+        }catch(Exception){
+            ShowFeedbackUrl(url);
+        }
+    }
+    static void ShowFeedbackUrl(string url){
+        using(var form=new Forms.Form()){
+            form.Text="Kettu Pulse · 问题反馈与建议";
+            form.AutoScaleMode=Forms.AutoScaleMode.Font;
+            form.FormBorderStyle=Forms.FormBorderStyle.FixedDialog;
+            form.StartPosition=Forms.FormStartPosition.CenterScreen;
+            form.MaximizeBox=form.MinimizeBox=false;
+            form.ClientSize=new Drawing.Size(550,120);
+            var prompt=new Forms.Label{Left=16,Top=16,AutoSize=true,
+                Text="无法打开默认浏览器。请复制下方网址，在浏览器中手动打开。"};
+            var address=new Forms.TextBox{Left=16,Top=42,Width=518,ReadOnly=true,Text=url};
+            var close=new Forms.Button{Left=430,Top=76,Width=104,Height=30,Text="关闭",DialogResult=Forms.DialogResult.OK};
+            form.Controls.AddRange(new Forms.Control[]{prompt,address,close});
+            form.AcceptButton=form.CancelButton=close;
+            form.ActiveControl=address;
+            address.SelectAll();
+            form.ShowDialog();
+        }
     }
     void OpenApp(){
         IntPtr h;string path;

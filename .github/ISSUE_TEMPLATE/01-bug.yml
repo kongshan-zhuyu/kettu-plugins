@@ -1,0 +1,29 @@
+name: Bug 反馈
+description: 反馈 Kettu Pulse 安装失败、无法启动或运行异常等问题。
+title: "[Kettu Pulse][Bug 反馈] "
+body:
+  - type: markdown
+    attributes:
+      value: 反馈内容会公开。请隐去文字和截图中的账号、会话标题、文件路径和密钥等敏感信息。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 遇到了什么问题？
+      placeholder: 例如，双击 KettuPulse.exe 后，托盘里没有出现图标。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: 问题出现前，你依次做了哪些操作？
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+      placeholder: 你原本希望看到什么？
+  - type: input
+    id: versions
+    attributes:
+      label: 版本信息
+      description: Kettu Pulse、Kettu 和 Windows 的版本，知道哪些就填哪些。
