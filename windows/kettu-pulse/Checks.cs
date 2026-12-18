@@ -1601,10 +1601,11 @@ partial class Pulse {
         state=new MonitorState();
         const long decisionTime=1800000000000L;
         var receipt=new PulseBridge.DecisionReceipt();
+        bool rang=false;
         Action<Job,int,int> deliver=(entry,created,received)=>{
             var frame=Checks.Frame(true,entry);
             frame.updatedAt=decisionTime+created;
-            state.Next(frame,79.37+received/1000.0,options,decisionTime+received);
+            rang=state.Next(frame,79.37+received/1000.0,options,decisionTime+received);
         };
         deliver(Demo(0),-100,-50);
         state.AfterDecision(decisionTime,receipt);
@@ -1631,6 +1632,39 @@ partial class Pulse {
         var nextTurn=Demo(1);nextTurn.startedAt=decisionTime+200;
         deliver(nextTurn,250,300);
         Checks.Check(Present(79.67,false) && ui.expanded,"a different turn cannot inherit stale permission suppression");
+        bool savedSound=options.Sound;
+        options.Sound=true; // Next returns the sound decision. No audio is played.
+        foreach(int delay in new[]{4100,5000,30000}){
+            state=new MonitorState();
+            deliver(Demo(0),-100,-50);
+            state.AfterDecision(decisionTime,receipt);
+            deliver(Demo(1),200,delay);
+            bool compact=Present(79.37+delay/1000.0,false) && ui.MinimalBar && mousePassThrough;
+            Checks.Check(compact && !rang && state.expandUntil==0,
+                "confirmed old wait first read at "+delay+"ms compact="+compact+" sound="+rang);
+            deliver(Demo(1),delay+100,delay+150);
+            Checks.Check(rang && Present(79.52+delay/1000.0,false) && ui.expanded,
+                "new permission immediately after stale wait alerts at "+delay+"ms");
+            deliver(Demo(1),delay+200,delay+250);
+            Checks.Check(!rang,"continued new wait alerts only once at "+delay+"ms");
+        }
+        state=new MonitorState();
+        deliver(Demo(0),-100,-50);
+        state.AfterDecision(decisionTime,receipt);
+        deliver(Demo(0),6000,6100);
+        deliver(Demo(1),200,32000);
+        Checks.Check(!rang && Present(111.37,false) && ui.MinimalBar && mousePassThrough,
+            "late old permission after a newer running frame is quiet");
+        deliver(Demo(1),6500,32100);
+        Checks.Check(rang && Present(111.47,false) && ui.expanded,"post-resume wait after out-of-order delivery alerts");
+        state=new MonitorState();
+        deliver(Demo(0),-100,-50);
+        state.AfterDecision(decisionTime,new PulseBridge.DecisionReceipt());
+        deliver(Demo(1),200,4100);
+        Checks.Check(!rang && state.expandUntil==0,"unconfirmed decision quiet during bridge timeout");
+        deliver(Demo(1),5100,5200);
+        Checks.Check(rang && Present(84.57,false) && ui.expanded,"unconfirmed wait alerts after five-second timeout");
+        options.Sound=savedSound;
         state=new MonitorState();
         var primaryJob=Demo(0);primaryJob.plan=new Plan{done=1,total=4};
         var otherJob=Demo(0);otherJob.sessionId="second";otherJob.plan=new Plan{done=4,total=5};

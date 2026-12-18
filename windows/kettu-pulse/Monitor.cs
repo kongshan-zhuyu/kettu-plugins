@@ -189,10 +189,12 @@ class MonitorState {
     public double expandUntil;
     Job settledTurn;
     long settledAt,resumedAt;
+    bool waitAnnounced;
     PulseBridge.DecisionReceipt receipt;
     internal void AfterDecision(long nowMs,PulseBridge.DecisionReceipt decision=null){
         receipt=decision;
         resumedAt=0;
+        waitAnnounced=false;
         expandUntil=0;
         // v1 cards have no session key. Only quiet one unambiguous local turn,
         // never infer an owner when multiple local sessions are present.
@@ -247,25 +249,25 @@ class MonitorState {
         Job late=null,fresh=null;
         if(settledTurn!=null){
             var row=active.FirstOrDefault(x=>x.Key==settledTurn.Key);
-            // updatedAt dates the snapshot, not the permission. Even a frame
-            // created after the click can describe the request still in flight.
             long confirmed=receipt==null?0:receipt.ConfirmedAt;
-            // Keep the guard through the bridge's 5s acknowledgement timeout.
-            // After confirmation allow one extra poll for a delayed snapshot.
-            long until=confirmed>0?Math.Max(settledAt+4000,confirmed+1000):settledAt+5000;
-            if(row==null || now>until || row.startedAt!=settledTurn.startedAt ||
-                (row.Waiting && row.waitingKind!="permission")){
+            if(row==null || row.startedAt!=settledTurn.startedAt){
                 if(row!=null && row.NeedsAuthorization && row.startedAt>settledAt)fresh=row;
                 settledTurn=null;
                 receipt=null;
-            }else if(!row.Waiting && row.status=="running" && confirmed>0 && s.updatedAt>confirmed){
-                resumedAt=Math.Max(resumedAt,s.updatedAt);
-            }else if(row.NeedsAuthorization){
-                if(resumedAt>0 && s.updatedAt>resumedAt){
-                    fresh=row;
-                    settledTurn=null;
-                    receipt=null;
-                }else late=row;
+            }else if(row.NeedsAuthorization && row.waitingKind=="permission"){
+                // Confirmed frames are classified by creation time even after a long
+                // polling gap. Without an acknowledgement, bound silence by wall time.
+                long cutoff=resumedAt>0?resumedAt:Math.Max(settledAt+4000,confirmed);
+                bool stale=confirmed>0?s.updatedAt<=cutoff:now<=settledAt+5000;
+                // A suppressed waiting row is not an announcement. A subsequent
+                // real wait can therefore alert even without an intervening poll.
+                if(stale)late=row;
+                else if(!waitAnnounced){fresh=row;waitAnnounced=true;}
+                if(confirmed==0 && !stale){settledTurn=null;receipt=null;}
+            }else{
+                waitAnnounced=false;
+                if(!row.Waiting && row.status=="running" && confirmed>0 && s.updatedAt>confirmed)
+                    resumedAt=Math.Max(resumedAt,s.updatedAt);
             }
         }
         bool ask=o.NotifyWaiting && (extra>Waiting-jobs.Count(x=>x.Waiting) || active.Any(x=>x!=late && x.Waiting &&
