@@ -42,7 +42,7 @@ partial class Pulse {
     void InitApprovalHost(){
         approvalHost=new Border{
             Visibility=Visibility.Collapsed,
-            Margin=new Thickness(16,Capsule.Header+10,16,12),
+            Margin=new Thickness(16,Capsule.ApprovalHeader+10,16,12),
             HorizontalAlignment=HorizontalAlignment.Left,
             VerticalAlignment=VerticalAlignment.Top,
             Width=392,
@@ -240,7 +240,12 @@ partial class Pulse {
     internal void OpenApproval(bool fromAutoRequest=false){
         if(options==null || ui.demo)return;
         demoUntil=0;
+        dodgeUntil=0;
+        listUntil=0;
+        outsideSince=-1;
         SetInteractiveFocus(false);
+        SetMousePassThrough(false);
+        ReleaseAllCapture();
         approvalOpen=true;
         approvalExpired=false;
         settleDecision=null;settleUntil=0;
@@ -248,25 +253,31 @@ partial class Pulse {
         approvalHadCards=cards.Length>0;
         approvalArmedAt=PulseBridge.UtcNowMs;
         approvalSignature=null;
-        if(fromAutoRequest)openerMode=OpenerMode.Request;
-        else if(openerMode==OpenerMode.None)openerMode=cards.Length>0?OpenerMode.Request:OpenerMode.Click;
+        openerMode=OpenerMode.Request;
         SyncApprovalPanel();
         if(tray.Visible)Refresh();
     }
     internal void CloseApproval(bool keepProgressExpanded){
         ClearApprovalDetails();
+        ReleaseAllCapture();
         approvalOpen=false;
         approvalExpired=false;
         approvalHadCards=false;
         settleDecision=null;settleUntil=0;
         approvalSignature=null;
+        listUntil=0;
+        dwellSince=-1;
+        outsideSince=-1;
         if(approvalHost!=null)approvalHost.Visibility=Visibility.Collapsed;
         ui.approvalOpen=false;
-        if(keepProgressExpanded && options!=null){
-            listUntil=Now+options.CollapseSeconds;
-            if(openerMode==OpenerMode.Request)openerMode=hover?OpenerMode.Hover:OpenerMode.None;
+        if(keepProgressExpanded && options!=null && (pointerInside || explicitPinned)){
+            hover=pointerInside;
+            openerMode=explicitPinned?OpenerMode.Pinned:OpenerMode.Hover;
         }else{
+            explicitPinned=false;
+            hover=false;
             openerMode=OpenerMode.None;
+            if(pointerInside)requireLeaveBeforeHover=true;
             SetInteractiveFocus(false);
         }
         if(tray.Visible)Refresh();
@@ -290,7 +301,7 @@ partial class Pulse {
         if(tray.Visible)Refresh();
     }
     internal void CheckAutoOpenApprovals(){
-        if(options==null || ui.demo || bridge==null || !titlesItem.Checked)return;
+        if(options==null || bridge==null || !titlesItem.Checked)return;
         var cards=bridge.Pending;
         if(cards.Length==0){
             autoShownTokens.Clear();
@@ -298,7 +309,7 @@ partial class Pulse {
         }
         bool hasFresh=cards.Any(c=>!autoShownTokens.Contains(c.token));
         foreach(var c in cards)autoShownTokens.Add(c.token);
-        if(hasFresh && !approvalOpen && settleDecision==null)OpenApproval(true);
+        if(hasFresh && !approvalOpen && settleDecision==null){ui.demo=false;OpenApproval(true);}
     }
     internal bool CompleteApproval(PulseBridge link,string token,string id,string decision,long nowMs){
         if(!approvalOpen || ui.demo || !titlesItem.Checked || link==null || bridge!=link)return false;
@@ -334,6 +345,7 @@ partial class Pulse {
         settleDecision=null;settleUntil=0;approvalSignature=null;
         var remaining=CurrentPendingCards();
         if(remaining.Length>0){
+            ReleaseAllCapture();
             approvalOpen=true;
             approvalHadCards=true;
             approvalExpired=false;
@@ -462,7 +474,7 @@ partial class Pulse {
         b.LostMouseCapture+=delegate{down=false;b.Background=Brushes.Transparent;((TextBlock)b.Child).Foreground=BrushOf("8E8E93");};
         b.MouseLeftButtonUp+=(s,e)=>{
             e.Handled=true;
-            bool ok=down && b.IsMouseCaptured && b.IsMouseOver;
+            bool ok=down && b.IsMouseCaptured && b.IsMouseOver && new Rect(b.RenderSize).Contains(e.GetPosition(b));
             down=false;
             if(b.IsMouseCaptured)b.ReleaseMouseCapture();
             b.Background=Brushes.Transparent;
@@ -496,7 +508,7 @@ partial class Pulse {
         b.LostMouseCapture+=delegate{down=false;b.Background=normal;};
         b.MouseLeftButtonUp+=(s,e)=>{
             e.Handled=true;
-            bool ok=down && b.IsMouseCaptured && b.IsMouseOver;
+            bool ok=down && b.IsMouseCaptured && b.IsMouseOver && new Rect(b.RenderSize).Contains(e.GetPosition(b));
             down=false;
             if(b.IsMouseCaptured)b.ReleaseMouseCapture();
             b.Background=b.IsMouseOver?hoverBg:normal;
@@ -543,7 +555,7 @@ partial class Pulse {
         b.MouseLeftButtonUp+=(s,e)=>{
             e.Handled=true;
             bool matched=pressedButton==b && pressedLink==link && pressedToken==card.token &&
-                pressedId==card.id && pressedDecision==decision && b.IsMouseCaptured && b.IsMouseOver;
+                pressedId==card.id && pressedDecision==decision && b.IsMouseCaptured && b.IsMouseOver && new Rect(b.RenderSize).Contains(e.GetPosition(b));
             b.Background=b.IsMouseOver?hoverBg:normal;
             if(b.IsMouseCaptured)b.ReleaseMouseCapture();
             CancelPressed();

@@ -949,6 +949,47 @@ partial class Pulse {
                 "unpair persists and never auto-resurrects");
         }finally{try{Directory.Delete(dir,true);}catch{}}
     }
+    // Opt-in interactive desktop probe. No input injection, host session or real requests.
+    void ProbeHitTesting(string mode){
+        if(Environment.GetEnvironmentVariable("PULSE_HIT_TEST")!="1")return;
+        var d=Desktop.Target("primary");
+        var rect=Desktop.Layout(d,ui.CardWidth,ui.CardHeight,1,"center",false,false);
+        rect.Y=d.work.Top+(d.work.Height-rect.Height)/2;
+        var pad=new Window{WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,
+            ShowActivated=false,ShowInTaskbar=false,Topmost=true,Background=Brushes.SlateGray};
+        var under=new System.Windows.Interop.WindowInteropHelper(pad).EnsureHandle();
+        try{
+            Desktop.Place(under,Drawing.Rectangle.Inflate(rect,12,12));
+            pad.Show();
+            Desktop.Place(hwnd,rect);
+            Show();
+            Desktop.Place(hwnd,rect);
+            UpdateLayout();
+            Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate{}));
+            System.Threading.Thread.Sleep(90);
+            var center=new Drawing.Point(rect.Left+rect.Width/2,rect.Top+rect.Height/2);
+            var hit=WindowFromPoint(center);
+            Checks.Check(Desktop.Actual(hwnd)==rect && hit==(ui.expanded?hwnd:under),
+                mode+" native center at "+d.dpi+" DPI "+rect.Size+" hit="+hit+" pulse="+hwnd+" pad="+under);
+            Checks.Check(WindowFromPoint(rect.Location)==under,mode+" transparent corner hits pad");
+            if(approvalOpen){
+                int buttons=0;
+                Action<DependencyObject> visit=null;
+                visit=node=>{
+                    var b=node as System.Windows.Controls.Border;
+                    if(b!=null && b.Tag is string && ((string)b.Tag).EndsWith(":tok1")){
+                        var pt=b.PointToScreen(new Point(b.ActualWidth/2,b.ActualHeight/2));
+                        Checks.Check(WindowFromPoint(new Drawing.Point((int)pt.X,(int)pt.Y))==hwnd,
+                            "approval button blocks pass-through "+b.Tag);
+                        buttons++;
+                    }
+                    for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)visit(VisualTreeHelper.GetChild(node,i));
+                };
+                visit(approvalHost);
+                Checks.Check(buttons==2,"both decision buttons tested");
+            }
+        }finally{Hide();pad.Close();}
+    }
     void CheckInlineApproval(){
         CheckAutoAuth();
         string secret=PulseBridge.RandomHex(32);
@@ -972,10 +1013,11 @@ partial class Pulse {
         state.Next(singleFrame,60,options);
         hover=true;
         Checks.Check(Present(60,false) && ui.expanded && ui.approvalCount==0 && ui.bridgeLive &&
-            !ui.ShowGroups && !ui.ShowApprovalTrigger && ui.CardHeight==Capsule.Header+Capsule.RowTwoLine+10,
+            !ui.ShowGroups && !ui.ShowApprovalTrigger && ui.CardWidth==312 && ui.CardHeight==68,
             "single running session hides footer, redundant group header, and zero-approval orange badge");
         VerifyWholeWindowDpi("single-running");
         var bmpSingleRun=CaptureWholeWindow(1.25);
+        ProbeHitTesting("single");
         OpenApproval(false);
         Checks.Check(Present(60,false) && ui.approvalOpen && !approvalExpired && ui.CardHeight<=140,
             "right-click zero-item approval opens compact drawer");
@@ -997,23 +1039,34 @@ partial class Pulse {
             "real HWND at "+disp.dpi+" DPI keeps approval drawer strictly inside black shell");
         Hide();
         CloseApproval(true);
-        // Velocity-aware hover (fast swipe ignored, 120ms low-speed direct expand, 400ms leave grace, re-enter cancels)
-        hover=false;openerMode=OpenerMode.None;ui.expanded=false;hoverUntil=0;
+        // Velocity-aware hover (fast swipe ignored, 180ms low-speed direct expand, 400ms leave grace, re-enter cancels)
+        hover=false;openerMode=OpenerMode.None;ui.expanded=false;
         var winRect=new Drawing.Rectangle(500,10,256,34);
         StepHover(70.00,new Drawing.Point(510,20),70000,winRect);
         StepHover(70.05,new Drawing.Point(650,20),70050,winRect); // 140px / 50ms = 2.8 px/ms (fast swipe!)
         StepHover(70.14,new Drawing.Point(652,20),70140,winRect); // only 90ms since fast swipe
         Checks.Check(!hover,"fast swipe does not trigger expansion");
-        StepHover(70.20,new Drawing.Point(652,20),70200,winRect); // >=120ms low-speed dwell -> direct expand!
-        Checks.Check(hover && openerMode==OpenerMode.Hover,"low-speed 120ms dwell directly expands");
+        StepHover(70.24,new Drawing.Point(652,20),70240,winRect); // >=180ms low-speed dwell -> direct expand!
+        Checks.Check(hover && openerMode==OpenerMode.Hover,"low-speed 180ms dwell directly expands");
         ui.expanded=true;
         StepHover(70.25,new Drawing.Point(100,400),70250,winRect); // leave -> 400ms grace
-        Checks.Check(!hover && hoverUntil>=70.64,"leave starts 400ms grace");
+        Checks.Check(hover && outsideSince==70.25,"leave starts 400ms grace");
         StepHover(70.45,new Drawing.Point(540,20),70450,winRect); // move back inside cancels grace!
-        Checks.Check(hoverUntil==0,"re-entering cancels leave collapse");
+        Checks.Check(outsideSince<0 && hover,"re-entering cancels leave collapse");
+        var away=new Drawing.Point(100,400);
+        StepHover(70.50,away,70500,winRect);
+        StepHover(70.89,away,70890,winRect);
+        Checks.Check(hover && !explicitPinned,"ordinary hover stays open during grace without pinning");
+        StepHover(70.91,away,70910,winRect);
+        Checks.Check(Present(70.91,false) && !ui.expanded && mousePassThrough,"400ms outside restores pass-through");
+        ProbeHitTesting("collapsed");
+        TogglePin();
+        Present(70.92,false);
+        StepHover(70.93,away,70930,winRect,true,true);
+        Checks.Check(!explicitPinned && mousePassThrough,"outside click dismisses pin");
         // Click-pin + keyboard Up/Down/Esc (clean 4-session two-line showcase)
         state=new MonitorState();
-        PinOpenByClick();
+        TogglePin();
         var agents4=new[]{"claude","codex","gemini","claude"};
         var models4=new[]{"claude-sonnet-4","gpt-5.4","gemini-2.5-pro","claude-opus-4"};
         long nowMs=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -1027,11 +1080,17 @@ partial class Pulse {
         VerifyWholeWindowDpi("open-4-rows");
         var bmpOpen4=CaptureWholeWindow(1.25);
         Checks.Check(HandleKey(System.Windows.Input.Key.Escape) && openerMode==OpenerMode.None,"Esc collapses click-pinned panel");
+        var inside=new Drawing.Point(550,20);
+        StepHover(71.1,inside,71100,winRect);
+        StepHover(71.5,inside,71500,winRect);
+        Checks.Check(Present(71.5,false) && !ui.expanded && requireLeaveBeforeHover,"Esc blocks same-frame and stationary re-open");
+        StepHover(71.6,away,71600,winRect);
+        Checks.Check(!requireLeaveBeforeHover,"leaving re-arms hover");
         // Real-event notification queue (2s done, 4s limit, 6s error, priority preemption, hover pause, no disturb when open)
         state=new MonitorState();
         var runJob=Demo(0);runJob.sessionId="run-only";runJob.agentId="claude";runJob.model="claude-sonnet-4";runJob.startedAt=nowMs-45000;runJob.plan=new Plan{done=2,total=5};
         state.Next(Checks.Frame(true,runJob),72,options);
-        hover=false;openerMode=OpenerMode.None;hoverUntil=0;listUntil=0;ui.expanded=false;
+        hover=false;openerMode=OpenerMode.None;listUntil=0;ui.expanded=false;
         EnqueueToast("n1","s1","done","完成任务","已保存文件",72);
         Checks.Check(activeToast!=null && activeToast.DurationMs==2000,"done toast lasts 2s");
         EnqueueToast("n2","s2","error","Gemini #3 · 执行出错","网络请求超时，请检查本地配置",72.1);
@@ -1041,7 +1100,7 @@ partial class Pulse {
         activeToast.Paused=true;double beforePause=activeToast.RemainingMs;TickToasts(72.5,500);
         Checks.Check(activeToast.RemainingMs==beforePause,"hover pauses toast countdown");
         Present(72.5,false);
-        Checks.Check(!ui.expanded && ui.activeToast!=null && ui.CardWidth==384,"grown toast renders compact-plus notification without full list");
+        Checks.Check(!ui.expanded && ui.activeToast!=null && ui.CardWidth==352,"grown toast renders compact-plus notification without full list");
         VerifyWholeWindowDpi("grown-toast");
         var bmpGrown=CaptureWholeWindow(1.25);
         activeToast=null;toastQueue.Clear();
@@ -1085,6 +1144,10 @@ partial class Pulse {
             drawerText.Contains(new string('x',240)),
             "single-card approval shows safety reminder, current request details only, and remaining count");
         VerifyWholeWindowDpi("single-card-approval");
+        ProbeHitTesting("approval");
+        StepHover(75.1,away,75100,winRect,true,true);
+        HandleKey(System.Windows.Input.Key.Escape);
+        Checks.Check(approvalOpen && !mousePassThrough && link.PendingCount==2,"outside click and Escape preserve pending requests");
         // Keyboard Enter/Space strictly blocked on approval!
         Checks.Check(HandleKey(System.Windows.Input.Key.Enter) && HandleKey(System.Windows.Input.Key.Space) && link.PendingCount==2,
             "keyboard Enter and Space cannot approve or deny");
@@ -1127,7 +1190,7 @@ partial class Pulse {
         state=new MonitorState();
         var compactJob=Demo(0);compactJob.sessionId="compact-1";compactJob.agentId="claude";compactJob.model="claude-sonnet-4";compactJob.plan=new Plan{done=3,total=5};
         state.Next(Checks.Frame(true,compactJob),80,options);
-        CloseApproval(false);hover=false;openerMode=OpenerMode.None;hoverUntil=0;listUntil=0;
+        CloseApproval(false);hover=false;openerMode=OpenerMode.None;listUntil=0;
         Present(80,false);
         Checks.Check(!ui.expanded && ui.CardHeight<=36,"compact pill renders single compact bar");
         VerifyWholeWindowDpi("compact-pill");

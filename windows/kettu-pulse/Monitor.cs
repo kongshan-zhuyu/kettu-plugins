@@ -377,14 +377,18 @@ static class Login {
 }
 
 partial class Pulse : Window {
-    internal enum OpenerMode { None, Hover, Click, Request }
-    internal const double HoverDwellSec=0.12, HoverLeaveGraceSec=0.40, MaxHoverSpeedPxMs=1.2;
+    internal enum OpenerMode { None, Hover, Pinned, Request }
+    internal const double HoverDwellSec=0.18, HoverLeaveGraceSec=0.40, MaxHoverSpeedPxMs=1.2, DodgeDurationSec=3.5;
+    internal const int WS_EX_TRANSPARENT=0x00000020, WS_EX_TOOLWINDOW=0x00000080, WS_EX_NOACTIVATE=0x08000000;
+    const int VK_LBUTTON=0x01, VK_RBUTTON=0x02, VK_ESCAPE=0x1B;
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h,int cmd);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h,int index);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h,int index,int value);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vKey);
+    [DllImport("user32.dll")] internal static extern IntPtr WindowFromPoint(Drawing.Point pt);
     readonly System.Windows.Controls.Grid root=new System.Windows.Controls.Grid();
     readonly Capsule ui=new Capsule();
     readonly ScaleTransform scale=new ScaleTransform();
@@ -395,18 +399,19 @@ partial class Pulse : Window {
     readonly PluginControl control;
     readonly Action<double> pollSnapshot;
     readonly string titleIndex, titlePreference;
-    readonly Forms.ToolStripMenuItem alertsItem, bottomItem, positionItem, demoItem, listItem, loginItem, titlesItem;
+    readonly Forms.ToolStripMenuItem alertsItem, bottomItem, positionItem, demoItem, listItem, dodgeItem, loginItem, titlesItem;
     PluginControl.Options options;
     readonly Stopwatch clock=Stopwatch.StartNew();
     readonly DispatcherTimer timer=new DispatcherTimer();
-    double nextRead, nextProcess, demoUntil, hoverUntil, listUntil, missingSince=-1, lastTickTime;
-    double dwellSince=-1, lastCursorMs=-1, smoothedSpeed, inlineWhisperUntil;
+    double nextRead, nextProcess, demoUntil, listUntil, dodgeUntil, missingSince=-1, lastTickTime;
+    double dwellSince=-1, outsideSince=-1, lastCursorMs=-1, smoothedSpeed, inlineWhisperUntil;
     Drawing.Point lastCursorPos;
     long stamp=-1;
     bool alive, onlyAlerts, bottom, pointerInside, interactiveFocused;
-    string position;
+    bool lastLeftDown, lastRightDown, lastEscDown;
+    string position, downZone;
     IntPtr hwnd;
-    internal bool hover;
+    internal bool hover, explicitPinned, requireLeaveBeforeHover, mousePassThrough;
     internal OpenerMode openerMode;
     internal ToastNotice activeToast;
     internal readonly List<ToastNotice> toastQueue=new List<ToastNotice>();
@@ -440,14 +445,14 @@ partial class Pulse : Window {
         UseLayoutRounding=true;SnapsToDevicePixels=true;
         TextOptions.SetTextRenderingMode(this,TextRenderingMode.ClearType);
         TextOptions.SetTextFormattingMode(this,TextFormattingMode.Ideal);
-        ResizeMode=ResizeMode.NoResize;SizeToContent=SizeToContent.Manual;Width=256;Height=34;
+        ResizeMode=ResizeMode.NoResize;SizeToContent=SizeToContent.Manual;Width=228;Height=Capsule.CompactHeight;
         InitApprovalHost();
         ui.HorizontalAlignment=HorizontalAlignment.Left;
         ui.VerticalAlignment=VerticalAlignment.Top;
         root.HorizontalAlignment=HorizontalAlignment.Left;
         root.VerticalAlignment=VerticalAlignment.Top;
-        root.Width=256;
-        root.Height=34;
+        root.Width=228;
+        root.Height=Capsule.CompactHeight;
         root.Children.Add(ui);
         root.Children.Add(approvalHost);
         Content=new System.Windows.Controls.Viewbox{Child=root,Stretch=Stretch.Uniform};
@@ -455,7 +460,7 @@ partial class Pulse : Window {
         root.RenderTransform=xform;
         SourceInitialized+=delegate{
             hwnd=new WindowInteropHelper(this).Handle;
-            SetWindowLong(hwnd,-20,GetWindowLong(hwnd,-20)|0x08000000|0x80);
+            ApplyWindowExStyle();
         };
         info=Item("Kettu Pulse",null);
         Item("打开 Kettu",OpenApp);
@@ -465,6 +470,7 @@ partial class Pulse : Window {
         var pair=Item("生成旧版手动配对密钥…",Pair);
         var unpair=Item("移除本机配对…",Unpair);
         menu.Opening+=delegate{
+            ReleaseAllCapture();
             copyUrlItem.Enabled=pair.Enabled=unpair.Enabled=options!=null;
             review.Enabled=options!=null;
             int pending=PendingApprovalCount();
@@ -472,11 +478,19 @@ partial class Pulse : Window {
             bridgeStatusItem.Text="连接状态："+ConnectionStatus();
             copyUrlItem.Text=isUnpairedState?"启用自动认证并复制本机地址…":"复制本机连接地址（自动认证）";
         };
+        menu.Closed+=delegate{
+            outsideSince=-1;
+        };
         listItem=Item("展开当前会话",delegate{
             if(options==null)return;
-            demoUntil=0;
+            demoUntil=0;dodgeUntil=0;outsideSince=-1;
             listUntil=Now+options.CollapseSeconds;
             ui.selectedIndex=-1;
+            if(tray.Visible)Refresh();
+        });
+        dodgeItem=Item("临时避让（10 秒）",delegate{
+            if(options==null)return;
+            DodgeNow(Now,10.0);
         });
         menu.Items.Add(new Forms.ToolStripSeparator());
         alertsItem=Item("仅在待处理或结束时显示",delegate{onlyAlerts=!onlyAlerts;});
@@ -486,7 +500,7 @@ partial class Pulse : Window {
         titlesItem=Item("展开时显示本机会话标题",ToggleTitles);
         titlesItem.Checked=SessionTitles.Enabled(titlePreference);
         positionItem=Item("切换位置   中 → 右 → 左",delegate{position=position=="center"?"right":position=="right"?"left":"center";});
-        demoItem=Item("演示通知（9 秒）",delegate{demoUntil=Now+9;});
+        demoItem=Item("演示通知（9 秒）",delegate{demoUntil=Now+9;dodgeUntil=0;});
         menu.Items.Add(new Forms.ToolStripSeparator());
         Item("绑定社区来源…",BindMarket);
         Item("解绑社区来源",UnbindMarket);
@@ -502,11 +516,11 @@ partial class Pulse : Window {
         if(testPoll!=null)return;
         tray.Icon=IconForTray();tray.Text="Kettu Pulse";tray.ContextMenuStrip=menu;tray.Visible=true;
         tray.DoubleClick+=delegate{OpenApp();};
-        string downZone=null;
         MouseMove+=(sender,e)=>{
             var pt=e.GetPosition(ui);
             ui.hoverPoint=pt;
-            bool clickable=!ui.expanded || ui.HitApprovalButton(pt) || ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt);
+            bool clickable=ui.HitPinButton(pt) || ui.HitDodgeButton(pt) || ui.HitApprovalButton(pt) ||
+                ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt);
             Cursor=clickable?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;
             ui.InvalidateVisual();
         };
@@ -515,10 +529,12 @@ partial class Pulse : Window {
             Cursor=System.Windows.Input.Cursors.Arrow;
             ui.InvalidateVisual();
         };
+        LostMouseCapture+=delegate{downZone=null;};
         MouseLeftButtonDown+=(sender,e)=>{
-            if(e.Handled)return;
+            if(e.Handled || (!ui.expanded && !approvalOpen))return;
             var pt=e.GetPosition(ui);
-            if(!ui.expanded && !approvalOpen)downZone="compact";
+            if(ui.HitPinButton(pt))downZone="pin";
+            else if(ui.HitDodgeButton(pt))downZone="dodge";
             else if(ui.HitApprovalButton(pt))downZone="approval";
             else if(ui.HitOpenKettu(pt))downZone="open";
             else if(approvalOpen)downZone=null;
@@ -531,61 +547,114 @@ partial class Pulse : Window {
             downZone=null;
             if(e.Handled || zone==null)return;
             var pt=e.GetPosition(ui);
-            if(zone=="compact" && !ui.expanded && !approvalOpen){
-                if(PendingApprovalCount()>0)OpenApproval(true);
-                else PinOpenByClick();
-                return;
-            }
+            if(zone=="pin" && ui.HitPinButton(pt)){TogglePin();return;}
+            if(zone=="dodge" && ui.HitDodgeButton(pt)){DodgeNow(Now);return;}
             if(zone=="approval" && ui.HitApprovalButton(pt)){ToggleApproval();return;}
-            if(zone=="open" && ui.HitOpenKettu(pt)){CloseApproval(false);OpenApp();return;}
+            if(zone=="open" && ui.HitOpenKettu(pt)){CloseApproval(false);CollapseToCompact(Now);OpenApp();return;}
             if(approvalOpen)return;
-            if(zone=="more" && ui.HitMoreRow(pt)){CollapsePinned();OpenApp();return;}
+            if(zone=="more" && ui.HitMoreRow(pt)){CollapseToCompact(Now);OpenApp();return;}
             if(zone.StartsWith("row:")){
                 int idx=ui.HitRowIndex(pt);
-                if(idx>=0 && zone=="row:"+idx){ui.selectedIndex=idx;OpenApp();}
+                if(idx>=0 && zone=="row:"+idx){ui.selectedIndex=idx;CollapseToCompact(Now);OpenApp();}
             }
         };
         PreviewKeyDown+=(sender,e)=>{if(HandleKey(e.Key))e.Handled=true;};
         Deactivated+=delegate{
-            if(openerMode==OpenerMode.Click && !approvalOpen && !menu.Visible)CollapsePinned();
+            ReleaseAllCapture();
+            if(explicitPinned && !approvalOpen && !menu.Visible)CollapseToCompact(Now);
         };
-        MouseRightButtonUp+=delegate{menu.Show(Forms.Cursor.Position);};
+        MouseRightButtonUp+=delegate{
+            if(ui.expanded || approvalOpen)menu.Show(Forms.Cursor.Position);
+        };
         timer.Interval=TimeSpan.FromMilliseconds(50);timer.Tick+=delegate{Refresh();};timer.Start();Refresh();
     }
+    internal void ApplyWindowExStyle(){
+        if(hwnd==IntPtr.Zero)return;
+        int ex=GetWindowLong(hwnd,-20);
+        int want=(ex & ~(WS_EX_TRANSPARENT|WS_EX_NOACTIVATE))|WS_EX_TOOLWINDOW;
+        bool pass=mousePassThrough && !approvalOpen && !interactiveFocused;
+        if(pass)want|=WS_EX_TRANSPARENT|WS_EX_NOACTIVATE;
+        else if(!interactiveFocused)want|=WS_EX_NOACTIVATE;
+        if(want!=ex)SetWindowLong(hwnd,-20,want);
+    }
+    internal void SetMousePassThrough(bool enable){
+        if(approvalOpen)enable=false;
+        if(mousePassThrough==enable && hwnd!=IntPtr.Zero){
+            int cur=GetWindowLong(hwnd,-20);
+            bool has=(cur & WS_EX_TRANSPARENT)!=0;
+            if(has==(enable && !interactiveFocused))return;
+        }
+        mousePassThrough=enable;
+        ApplyWindowExStyle();
+    }
+    internal void ReleaseAllCapture(){
+        downZone=null;
+        CancelPressed();
+        try{
+            var captured=System.Windows.Input.Mouse.Captured as DependencyObject;
+            if(captured!=null && Window.GetWindow(captured)==this)System.Windows.Input.Mouse.Capture(null);
+        }catch{}
+    }
     internal void SetInteractiveFocus(bool enable){
+        if(approvalOpen)enable=false;
         if(interactiveFocused==enable)return;
         interactiveFocused=enable;
         Focusable=enable;
-        if(hwnd==IntPtr.Zero)return;
-        int ex=GetWindowLong(hwnd,-20);
-        if(enable)SetWindowLong(hwnd,-20,(ex & ~0x08000000)|0x80);
-        else SetWindowLong(hwnd,-20,ex|0x08000000|0x80);
+        if(enable)mousePassThrough=false;
+        ApplyWindowExStyle();
     }
-    internal void PinOpenByClick(){
-        if(options==null)return;
-        demoUntil=0;activeToast=null;toastQueue.Clear();
-        openerMode=OpenerMode.Click;
-        hover=false;hoverUntil=0;
-        ui.selectedIndex=-1;
+    internal void TogglePin(){
+        if(options==null || approvalOpen)return;
+        if(explicitPinned){
+            CollapseToCompact(Now,false);
+            return;
+        }
+        demoUntil=0;dodgeUntil=0;outsideSince=-1;activeToast=null;toastQueue.Clear();
+        explicitPinned=true;
+        openerMode=OpenerMode.Pinned;
+        hover=false;listUntil=0;
+        SetMousePassThrough(false);
         SetInteractiveFocus(true);
         if(tray.Visible){Refresh();try{Activate();Focus();}catch{}}
     }
-    internal void CollapsePinned(){
+    internal void DodgeNow(double t,double durationSec=DodgeDurationSec){
+        if(approvalOpen)return;
+        explicitPinned=false;
+        hover=false;listUntil=0;outsideSince=-1;dwellSince=-1;
+        demoUntil=0;
         openerMode=OpenerMode.None;
-        hover=false;hoverUntil=0;listUntil=0;
         ui.selectedIndex=-1;
+        activeToast=null;toastQueue.Clear();
+        dodgeUntil=t+durationSec;
+        requireLeaveBeforeHover=true;
+        ReleaseAllCapture();
         SetInteractiveFocus(false);
+        SetMousePassThrough(true);
+        if(tray.Visible)Refresh();
+    }
+    internal void CollapseToCompact(double t,bool clearRequireLeave=false){
+        explicitPinned=false;
+        hover=false;listUntil=0;outsideSince=-1;dwellSince=-1;
+        openerMode=OpenerMode.None;
+        ui.selectedIndex=-1;
+        demoUntil=state.expandUntil=0;
+        foreach(var ended in state.gone)ended.endExpandedUntil=0;
+        requireLeaveBeforeHover=!clearRequireLeave;
+        ReleaseAllCapture();
+        SetInteractiveFocus(false);
+        if(!approvalOpen)SetMousePassThrough(true);
         if(tray.Visible)Refresh();
     }
     internal bool HandleKey(System.Windows.Input.Key key){
         if(approvalOpen){
+            if(key==System.Windows.Input.Key.Escape)ReleaseAllCapture();
             // Keyboard must never approve or deny a permission request.
             if(key==System.Windows.Input.Key.Enter || key==System.Windows.Input.Key.Space)return true;
             if(key==System.Windows.Input.Key.Escape && PendingApprovalCount()==0){CloseApproval(false);return true;}
             return false;
         }
         if(!ui.expanded)return false;
-        if(key==System.Windows.Input.Key.Escape){CollapsePinned();return true;}
+        if(key==System.Windows.Input.Key.Escape){CollapseToCompact(Now,false);return true;}
         int vis=ui.VisibleRowCount;
         if(vis<=0)return false;
         if(key==System.Windows.Input.Key.Down){
@@ -597,14 +666,15 @@ partial class Pulse : Window {
             ui.InvalidateVisual();return true;
         }
         if(key==System.Windows.Input.Key.Enter && ui.selectedIndex>=0){
-            OpenApp();return true;
+            CollapseToCompact(Now,false);OpenApp();return true;
         }
         return false;
     }
-    internal void StepHover(double t,Drawing.Point cursor,double cursorMs,Drawing.Rectangle bounds){
+    internal void StepHover(double t,Drawing.Point cursor,double cursorMs,Drawing.Rectangle bounds,bool buttonsDown=false,bool outsideClick=false,bool menuOpen=false){
         if(bounds.Width<=0 || bounds.Height<=0)return;
-        var zone=ui.expanded || approvalOpen?Drawing.Rectangle.Inflate(bounds,6,6):bounds;
-        bool inside=zone.Contains(cursor);
+        bool inside=bounds.Contains(cursor);
+        // Layered windows exclude zero-alpha pixels from native hit testing.
+        if(inside && IsVisible && !mousePassThrough)inside=WindowFromPoint(cursor)==hwnd;
         if(lastCursorMs>=0){
             double dt=Math.Max(1.0,cursorMs-lastCursorMs);
             double dist=Math.Sqrt(Math.Pow(cursor.X-lastCursorPos.X,2)+Math.Pow(cursor.Y-lastCursorPos.Y,2));
@@ -612,10 +682,35 @@ partial class Pulse : Window {
         }else smoothedSpeed=0;
         lastCursorPos=cursor;lastCursorMs=cursorMs;
 
+        if(outsideClick && !inside && !menuOpen){
+            pointerInside=false;
+            ReleaseAllCapture();
+            if(approvalOpen){
+                if(PendingApprovalCount()==0)CloseApproval(false);
+            }else if(ui.expanded || explicitPinned || hover || listUntil>t){
+                CollapseToCompact(t,true);
+            }
+            return;
+        }
+        if(menuOpen){
+            outsideSince=-1;dwellSince=-1;
+            return;
+        }
+
         if(inside){
             pointerInside=true;
-            hoverUntil=0;
+            if(!requireLeaveBeforeHover && ui.expanded && !approvalOpen && !explicitPinned && !ui.demo && options!=null && options.HoverExpand){
+                hover=true;
+                openerMode=OpenerMode.Hover;
+                listUntil=0;
+            }
+            outsideSince=-1;
+
             if(activeToast!=null)activeToast.Paused=true;
+            if(requireLeaveBeforeHover || t<dodgeUntil || buttonsDown){
+                dwellSince=-1;
+                return;
+            }
             if(!ui.expanded && !approvalOpen && options!=null && options.HoverExpand && !ui.IsGrown){
                 if(smoothedSpeed>MaxHoverSpeedPxMs || dwellSince<0){
                     dwellSince=t;
@@ -624,17 +719,19 @@ partial class Pulse : Window {
                 }
             }
         }else{
-            bool wasInside=pointerInside;
             pointerInside=false;
             dwellSince=-1;
+            requireLeaveBeforeHover=false;
             if(activeToast!=null)activeToast.Paused=false;
-            if(wasInside && hover && openerMode==OpenerMode.Hover && !approvalOpen){
-                hover=false;
-                hoverUntil=t+HoverLeaveGraceSec;
-            }
-            if(!hover && hoverUntil>0 && t>=hoverUntil){
-                hoverUntil=0;
-                if(openerMode==OpenerMode.Hover)openerMode=OpenerMode.None;
+            bool emptyDrawer=approvalOpen && settleDecision==null && PendingApprovalCount()==0;
+            if(emptyDrawer || (!approvalOpen && !explicitPinned && (hover || (ui.expanded && t>=listUntil && t>=demoUntil)))){
+                if(outsideSince<0)outsideSince=t;
+                if(t-outsideSince>=HoverLeaveGraceSec){
+                    if(emptyDrawer)CloseApproval(false);
+                    else CollapseToCompact(t,true);
+                }
+            }else{
+                outsideSince=-1;
             }
         }
     }
@@ -849,26 +946,28 @@ partial class Pulse : Window {
     void ResetMonitor(){
         if(IsVisible)Hide();
         CloseApproval(false);
+        ReleaseAllCapture();
         SetInteractiveFocus(false);
+        SetMousePassThrough(true);
         state=new MonitorState();
         ui.titles.Clear();
         ui.job=ui.recent=null;
         ui.others=Empty;
         ui.page=0;ui.selectedIndex=-1;
         ui.active=ui.waiting=ui.unread=ui.removed=ui.approvalCount=ui.toastQueued=0;
-        ui.demo=ui.expanded=ui.approvalOpen=ui.bridgeLive=ui.clickPinned=hover=pointerInside=false;
+        ui.demo=ui.expanded=ui.approvalOpen=ui.bridgeLive=ui.explicitPinned=explicitPinned=hover=pointerInside=requireLeaveBeforeHover=false;
         ui.bridgeStatus=ui.inlineWhisperKind=ui.inlineWhisperText=null;
         ui.activeToast=activeToast=null;toastQueue.Clear();
         openerMode=OpenerMode.None;
         ui.InvalidateVisual();
-        alive=false;stamp=-1;missingSince=-1;dwellSince=-1;lastCursorMs=-1;smoothedSpeed=0;
-        demoUntil=hoverUntil=listUntil=nextProcess=inlineWhisperUntil=0;
+        alive=false;stamp=-1;missingSince=-1;dwellSince=-1;outsideSince=-1;lastCursorMs=-1;smoothedSpeed=0;
+        demoUntil=listUntil=dodgeUntil=nextProcess=inlineWhisperUntil=0;
         position="center";
     }
     void SyncPlugin(double t){
         var current=control.Read();
         bool enabled=current!=null;
-        alertsItem.Enabled=bottomItem.Enabled=positionItem.Enabled=demoItem.Enabled=listItem.Enabled=enabled;
+        alertsItem.Enabled=bottomItem.Enabled=positionItem.Enabled=demoItem.Enabled=listItem.Enabled=dodgeItem.Enabled=enabled;
         if(!enabled){
             Disconnect();
             if(options!=null)ResetMonitor();
@@ -898,26 +997,26 @@ partial class Pulse : Window {
     bool CanExpand {get{return state.jobs.Length>0 || state.Waiting>0 || state.Finished>0;}}
     // The same presentation logic is driven by the offline suite with synthetic data.
     bool Present(double t,bool fullscreen){
-        if(options==null || (options.HideFullscreen && fullscreen)){if(approvalOpen)CloseApproval(false);SetInteractiveFocus(false);ui.titles.Clear();return false;}
+        if(options==null || (options.HideFullscreen && fullscreen)){if(approvalOpen)CloseApproval(false);ReleaseAllCapture();SetInteractiveFocus(false);SetMousePassThrough(true);ui.titles.Clear();return false;}
         AdvanceSettleIfDue(t);
-        bool manual=t<listUntil && CanExpand;
+        bool dodged=!approvalOpen && t<dodgeUntil;
+        bool manual=!dodged && t<listUntil && CanExpand;
         bool ended;
         Job job=state.Pick(t,onlyAlerts && !manual,options,out ended);
-        if(state.Waiting>0)demoUntil=0;
-        bool demo=t<demoUntil;
+        if(state.Waiting>0 || approvalOpen || PendingApprovalCount()>0)demoUntil=0;
+        bool demo=!dodged && t<demoUntil;
         if(demo){
-            if(approvalOpen)CloseApproval(false);
             int stage=demoUntil-t>6?0:demoUntil-t>3?1:2;
             job=Demo(stage);ended=stage==2;
             job.Number=1;
             if(ended)job=job.EndNotice(t,3);
         }
         if(job==null && (approvalOpen || activeToast!=null))job=new Job{status="idle",hostId="local"};
-        if(job==null){SetInteractiveFocus(false);ui.titles.Clear();return false;}
-        bool pinnedClick=openerMode==OpenerMode.Click && !demo;
-        bool expand=approvalOpen || pinnedClick || demo || manual || (options.HoverExpand && (hover || t<hoverUntil))
-            || (job.Waiting && t<state.expandUntil) || state.gone.Any(x=>t<x.endExpandedUntil);
-        if(!expand && openerMode==OpenerMode.Click){openerMode=OpenerMode.None;SetInteractiveFocus(false);}
+        if(job==null){ReleaseAllCapture();SetInteractiveFocus(false);SetMousePassThrough(true);ui.titles.Clear();return false;}
+        bool pinned=explicitPinned && !demo && !approvalOpen && !dodged;
+        bool expand=approvalOpen || pinned || demo || manual || (!dodged && options.HoverExpand && hover)
+            || (!dodged && job.Waiting && t<state.expandUntil) || (!dodged && state.gone.Any(x=>t<x.endExpandedUntil));
+        if(!expand && openerMode==OpenerMode.Pinned){explicitPinned=false;openerMode=OpenerMode.None;SetInteractiveFocus(false);}
         ui.options=options;ui.notch=!bottom && options.Style=="notch";
         ui.job=job;ui.demo=demo;ui.removed=demo?(ended?1:0):state.Finished;
         ui.recent=demo?null:state.gone.FirstOrDefault();
@@ -925,13 +1024,16 @@ partial class Pulse : Window {
         ui.active=ended?0:demo?3-ui.waiting:state.Running;
         ui.unread=demo || state.current==null?0:state.current.summary.unread;
         ui.expanded=expand;
-        ui.clickPinned=pinnedClick && !approvalOpen;
+        ui.explicitPinned=pinned;
         ui.approvalOpen=approvalOpen && expand && !demo;
         ui.approvalCount=PendingApprovalCount();
         ui.bridgeLive=bridge!=null && bridge.IsLive;
         ui.bridgeStatus=ConnectionStatus();
-        ui.activeToast=!expand && !ui.approvalOpen && !demo?activeToast:null;
+        ui.activeToast=!expand && !ui.approvalOpen && !demo && !dodged?activeToast:null;
         ui.toastQueued=toastQueue.Count;
+        // Native OS click-through when compact or non-interactive toast; interactive when expanded or approving!
+        SetMousePassThrough(!ui.approvalOpen && !expand);
+        if(!expand && !ui.approvalOpen)ReleaseAllCapture();
         if(ui.approvalOpen)SyncApprovalPanel();
         else if(approvalHost!=null && approvalHost.Visibility!=Visibility.Collapsed)approvalHost.Visibility=Visibility.Collapsed;
         ui.others=Empty;
@@ -950,7 +1052,7 @@ partial class Pulse : Window {
         double cw=ui.CardWidth,ch=ui.CardHeight;
         ui.Width=cw;ui.Height=ch;
         root.Width=cw;root.Height=ch;
-        Opacity=options.Opacity/100.0;
+        Opacity=dodged?Math.Min(options.Opacity/100.0,0.36):options.Opacity/100.0;
         ui.InvalidateVisual();
         return true;
     }
@@ -971,7 +1073,13 @@ partial class Pulse : Window {
             EnqueueToast(n.id,n.sessionId,n.kind,title,body,t);
         }
     }
+    bool refreshing;
     void Refresh(){
+        if(refreshing)return;
+        refreshing=true;
+        try{RefreshFrame();}finally{refreshing=false;}
+    }
+    void RefreshFrame(){
         double t=Now;
         double dtMs=lastTickTime>0?Math.Min(250,(t-lastTickTime)*1000.0):50;
         lastTickTime=t;
@@ -985,8 +1093,22 @@ partial class Pulse : Window {
             if(status.Length>63)status=status.Substring(0,63);
             if(tray.Text!=status)tray.Text=status;
         }
-        if(IsVisible && hwnd!=IntPtr.Zero)
-            StepHover(t,Forms.Cursor.Position,clock.ElapsedMilliseconds,Desktop.Actual(hwnd));
+        if(IsVisible && hwnd!=IntPtr.Zero){
+            bool lDown=(GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0;
+            bool rDown=(GetAsyncKeyState(VK_RBUTTON)&0x8000)!=0;
+            bool escDown=(GetAsyncKeyState(VK_ESCAPE)&0x8000)!=0;
+            bool outsideClick=(lDown && !lastLeftDown) || (rDown && !lastRightDown);
+            bool escPressed=escDown && !lastEscDown;
+            lastLeftDown=lDown;lastRightDown=rDown;lastEscDown=escDown;
+            if(escPressed && !menu.Visible){
+                ReleaseAllCapture();
+                if(approvalOpen && PendingApprovalCount()==0)CloseApproval(false);
+                else if(ui.expanded && !approvalOpen)CollapseToCompact(t,false);
+            }
+            StepHover(t,Forms.Cursor.Position,clock.ElapsedMilliseconds,Desktop.Actual(hwnd),lDown || rDown,outsideClick,menu.Visible);
+        }else{
+            lastLeftDown=lastRightDown=lastEscDown=false;
+        }
         TickToasts(t,dtMs);
         bool wasExpanded=ui.expanded;
         bool wasGrown=ui.IsGrown;
@@ -996,13 +1118,15 @@ partial class Pulse : Window {
             if(approvalOpen)CloseApproval(false);
             if(bridge!=null)bridge.Configure(true,titlesItem.Checked,false,options.Preview);
             if(IsVisible)Hide();
-            hover=pointerInside=false;hoverUntil=0;dwellSince=-1;openerMode=OpenerMode.None;
+            hover=pointerInside=explicitPinned=requireLeaveBeforeHover=false;dwellSince=-1;outsideSince=-1;openerMode=OpenerMode.None;
+            ReleaseAllCapture();
             SetInteractiveFocus(false);
+            SetMousePassThrough(true);
             ui.job=ui.recent=null;ui.others=Empty;ui.expanded=false;ui.activeToast=null;
             timer.Interval=TimeSpan.FromMilliseconds(300);
             return;
         }
-        timer.Interval=TimeSpan.FromMilliseconds(ui.job.Waiting || ui.ended || ui.job.status=="idle"?100:50);
+        timer.Interval=TimeSpan.FromMilliseconds(ui.expanded?25:50);
         if(bridge!=null){
             bridge.Configure(true,titlesItem.Checked,(ui.expanded || ui.approvalOpen) && !ui.demo,options.Preview);
             bridge.VisibleRows(ui);

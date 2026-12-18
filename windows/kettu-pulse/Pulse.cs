@@ -193,7 +193,7 @@ class Capsule : FrameworkElement {
     public Job job,recent;
     public Job[] others=new Job[0];
     public Options options=new Options();
-    public bool expanded, demo, notch, approvalOpen, bridgeLive, clickPinned;
+    public bool expanded, demo, notch, approvalOpen, bridgeLive, explicitPinned;
     public bool ended {get{return job!=null && job.Ended;}}
     public int active, waiting, unread, removed, page, approvalCount, selectedIndex=-1, toastQueued;
     public string bridgeStatus, inlineWhisperKind, inlineWhisperText;
@@ -203,12 +203,13 @@ class Capsule : FrameworkElement {
     public double tick;
     public long now;
 
-    internal const int Header=44, Section=22, RowTwoLine=52, RowOneLine=32, MoreRowHeight=32, GrownHeight=84, MaxRows=6;
+    internal const int Header=38, ApprovalHeader=42, Section=20, RowTwoLine=48, RowOneLine=30, MoreRowHeight=30, GrownHeight=80, CompactHeight=32, SingleCardHeight=68, MaxRows=6;
     public bool IsGrown {get{return !expanded && !approvalOpen && activeToast!=null;}}
     public int TotalRows {get{return job==null || job.status=="idle"?0:1+others.Length;}}
     public int VisibleRowCount {get{return Math.Min(MaxRows,TotalRows);}}
     public int OverflowCount {get{return Math.Max(0,TotalRows-MaxRows);}}
     public bool CompactRows {get{return TotalRows>=5;}}
+    public bool IsSingleExpanded {get{return expanded && !approvalOpen && !demo && TotalRows==1 && approvalCount==0;}}
     public bool ShowGroups {
         get{
             if(VisibleRowCount<=1)return false;
@@ -254,37 +255,82 @@ class Capsule : FrameworkElement {
         if(titles.Get(entry)==null)return details;
         return details.Length==0 ? entry.Agent : entry.Agent+" · "+details;
     }
-    public double CardWidth {get{return expanded || approvalOpen?424:IsGrown?384:256;}}
+    public double CardWidth {
+        get{
+            if(approvalOpen)return 424;
+            if(!expanded)return IsGrown?352:228;
+            if(IsSingleExpanded || TotalRows==0)return 312;
+            if(TotalRows<=3)return 352;
+            return 400;
+        }
+    }
     public double CardHeight {
         get{
-            if(!expanded && !approvalOpen)return IsGrown?GrownHeight:34;
-            if(approvalOpen)return Header+Math.Max(70,approvalDrawerHeight);
-            if(TotalRows==0)return Header+56;
+            if(!expanded && !approvalOpen)return IsGrown?GrownHeight:CompactHeight;
+            if(approvalOpen)return ApprovalHeader+Math.Max(70,approvalDrawerHeight);
+            double whisperH=String.IsNullOrEmpty(inlineWhisperText)?0:30;
+            if(IsSingleExpanded)return SingleCardHeight+whisperH;
+            if(TotalRows==0)return Header+48;
             int sections=0;
             if(ShowGroups){
                 sections=1;
                 for(int i=1;i<VisibleRowCount;i++)
                     if(Group(Row(i))!=Group(Row(i-1)))sections++;
             }
-            double whisperH=String.IsNullOrEmpty(inlineWhisperText)?0:32;
             double rowH=CompactRows?RowOneLine:RowTwoLine;
             double moreH=OverflowCount>0?MoreRowHeight+4:0;
-            return Header+whisperH+sections*Section+VisibleRowCount*rowH+moreH+10;
+            return Header+whisperH+sections*Section+VisibleRowCount*rowH+moreH+8;
         }
     }
     internal bool ShowApprovalTrigger {get{return (expanded || approvalOpen) && !demo && approvalCount>0;}}
+    internal bool ShowHeaderTools {get{return expanded && !approvalOpen;}}
+    internal Rect OpenKettuRect {
+        get{
+            if(!expanded && !approvalOpen)return Rect.Empty;
+            if(IsSingleExpanded){
+                double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
+                return new Rect(CardWidth-32,wy+37,22,22);
+            }
+            double h=approvalOpen?ApprovalHeader:Header;
+            return new Rect(CardWidth-64,(h-24)/2,52,24);
+        }
+    }
+    internal Rect DodgeButtonRect {
+        get{
+            if(!ShowHeaderTools)return Rect.Empty;
+            if(IsSingleExpanded){
+                double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
+                return new Rect(CardWidth-56,wy+37,22,22);
+            }
+            return new Rect(OpenKettuRect.Left-25,(Header-24)/2,22,24);
+        }
+    }
+    internal Rect PinButtonRect {
+        get{
+            if(!ShowHeaderTools)return Rect.Empty;
+            if(IsSingleExpanded){
+                double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
+                return new Rect(CardWidth-80,wy+37,22,22);
+            }
+            return new Rect(DodgeButtonRect.Left-24,(Header-24)/2,22,24);
+        }
+    }
     internal Rect ApprovalButtonRect {
         get{
             if(!ShowApprovalTrigger)return Rect.Empty;
-            return new Rect(CardWidth-172,9,90,26);
+            if(approvalOpen)return new Rect(OpenKettuRect.Left-92,(ApprovalHeader-26)/2,86,26);
+            return new Rect(PinButtonRect.Left-80,(Header-24)/2,76,24);
         }
     }
-    internal Rect OpenKettuRect {get{return new Rect(CardWidth-74,9,58,26);}}
     public bool HitApprovalButton(Point pt){return ShowApprovalTrigger && ApprovalButtonRect.Contains(pt);}
+    public bool HitPinButton(Point pt){return ShowHeaderTools && PinButtonRect.Contains(pt);}
+    public bool HitDodgeButton(Point pt){return ShowHeaderTools && DodgeButtonRect.Contains(pt);}
     public bool HitOpenKettu(Point pt){return (expanded || approvalOpen) && OpenKettuRect.Contains(pt);}
     internal Rect RowRect(int index){
         if(!expanded || approvalOpen || index<0 || index>=VisibleRowCount)return Rect.Empty;
-        double y=Header+(String.IsNullOrEmpty(inlineWhisperText)?0:32)+2;
+        double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
+        if(IsSingleExpanded)return index==0?new Rect(6,wy+6,CardWidth-12,SingleCardHeight-12):Rect.Empty;
+        double y=Header+wy+2;
         double rowH=CompactRows?RowOneLine:RowTwoLine;
         bool groups=ShowGroups;
         for(int i=0;i<=index;i++){
@@ -296,7 +342,7 @@ class Capsule : FrameworkElement {
     }
     internal Rect MoreRowRect(){
         if(!expanded || approvalOpen || OverflowCount<=0)return Rect.Empty;
-        double y=CardHeight-MoreRowHeight-8;
+        double y=CardHeight-MoreRowHeight-6;
         return new Rect(8,y,CardWidth-16,MoreRowHeight);
     }
     public int HitRowIndex(Point pt){
@@ -342,7 +388,7 @@ class Capsule : FrameworkElement {
     void BackgroundShape(DrawingContext dc,double w,double h){
         var fill=Ink("050507");
         var edge=new Pen(Ink("18FFFFFF"),0.8);
-        double r=expanded || approvalOpen?25:IsGrown?21:17;
+        double r=IsSingleExpanded?19:(expanded || approvalOpen)?22:IsGrown?19:16;
         if(!notch){
             dc.DrawRoundedRectangle(fill,edge,new Rect(.4,.4,w-.8,h-.8),r,r);
             // Whisper-quiet top glass highlight
@@ -366,43 +412,71 @@ class Capsule : FrameworkElement {
     static string StateHex(Job entry){
         return entry.Ended?"8E8E93":entry.Waiting?"FB8A55":entry.status=="idle"?"8E8E93":"C7C7CC";
     }
+    void DrawPinButton(DrawingContext dc,Rect r){
+        bool hov=hoverPoint.HasValue && r.Contains(hoverPoint.Value);
+        if(explicitPinned){
+            dc.DrawRoundedRectangle(Ink("245B9AFF"),new Pen(Ink("555B9AFF"),0.7),r,7,7);
+        }else if(hov){
+            Box(dc,r.X,r.Y,r.Width,r.Height,7,"16FFFFFF");
+        }
+        string col=explicitPinned?"5B9AFF":hov?"F2F2F7":"7A7A84";
+        var pen=new Pen(Ink(col),1.25){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};
+        double cx=r.X+r.Width/2, cy=r.Y+r.Height/2;
+        // Clean minimal thumbtack glyph
+        dc.DrawLine(pen,new Point(cx-3.2,cy-4.0),new Point(cx+3.2,cy-4.0));
+        dc.DrawLine(pen,new Point(cx-2.2,cy-4.0),new Point(cx-2.6,cy+0.6));
+        dc.DrawLine(pen,new Point(cx+2.2,cy-4.0),new Point(cx+2.6,cy+0.6));
+        dc.DrawLine(pen,new Point(cx-4.2,cy+0.6),new Point(cx+4.2,cy+0.6));
+        dc.DrawLine(pen,new Point(cx,cy+0.6),new Point(cx,cy+4.8));
+    }
+    void DrawDodgeButton(DrawingContext dc,Rect r){
+        bool hov=hoverPoint.HasValue && r.Contains(hoverPoint.Value);
+        if(hov)Box(dc,r.X,r.Y,r.Width,r.Height,7,"16FFFFFF");
+        string col=hov?"F2F2F7":"7A7A84";
+        var pen=new Pen(Ink(col),1.35){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};
+        double cx=r.X+r.Width/2, cy=r.Y+r.Height/2;
+        // Upward chevron (collapse / dodge)
+        dc.DrawLine(pen,new Point(cx-3.8,cy+1.6),new Point(cx,cy-2.2));
+        dc.DrawLine(pen,new Point(cx,cy-2.2),new Point(cx+3.8,cy+1.6));
+    }
     void DrawCompact(DrawingContext dc,double w){
-        Fox(dc,12,8.5,17);
+        double cy=CompactHeight/2.0;
+        Fox(dc,10,cy-8,16);
         bool hasApproval=!demo && approvalCount>0;
         bool idle=job.status=="idle";
         if(hasApproval){
             string label=waiting>0?Summary:"待审批";
-            Text(dc,label,38,17,12.5,"F2F2F7",w-80,true);
-            Box(dc,w-36,14,6,6,3,"FA6E28");
-            Text(dc,approvalCount.ToString(),w-25,17,12,"FB8A55",18,true,true);
+            Text(dc,label,34,cy,12,"F2F2F7",w-74,true);
+            Box(dc,w-34,cy-3,6,6,3,"FA6E28");
+            Text(dc,approvalCount.ToString(),w-23,cy,11.5,"FB8A55",18,true,true);
             return;
         }
         if(!ended && (long)active+waiting>1){
-            Text(dc,Summary,38,17,12.5,"F2F2F7",w-78,true);
+            Text(dc,Summary,34,cy,12,"F2F2F7",w-72,true);
         }else if(idle){
-            Text(dc,"Kettu · 空闲",38,17,12.5,"C7C7CC",w-68,false);
+            Text(dc,"Kettu · 空闲",34,cy,12,"C7C7CC",w-62,false);
         }else if(ended){
-            Text(dc,Identity(job)+" · "+(removed>1?"已结束 +"+(removed-1):"本轮已结束"),38,17,12.5,"F2F2F7",w-70,true);
+            Text(dc,Identity(job)+" · "+(removed>1?"已结束 +"+(removed-1):"本轮已结束"),34,cy,12,"F2F2F7",w-64,true);
         }else{
             string head=Identity(job)+" · "+job.State;
             var planFt=options.ShowPlan && job.HasPlan && !job.Waiting
-                ?Format(job.plan.done+"/"+job.plan.total,11.5,"8E8E93",false,true):null;
-            double reserve=planFt!=null?planFt.Width+48:42;
-            Text(dc,head,38,17,12.5,"F2F2F7",w-38-reserve,true);
-            if(planFt!=null)dc.DrawText(planFt,new Point(w-38-planFt.Width-6,17-planFt.Height/2));
+                ?Format(job.plan.done+"/"+job.plan.total,11,"8E8E93",false,true):null;
+            double reserve=planFt!=null?planFt.Width+44:38;
+            Text(dc,head,34,cy,12,"F2F2F7",Math.Max(60,w-34-reserve),true);
+            if(planFt!=null)dc.DrawText(planFt,new Point(w-34-planFt.Width-6,cy-planFt.Height/2));
         }
         if(job.Waiting){
-            Box(dc,w-34,14,6,6,3,"FA6E28");
-            Text(dc,Math.Max(1,waiting).ToString(),w-23,17,12,"FB8A55",16,true,true);
+            Box(dc,w-32,cy-3,6,6,3,"FA6E28");
+            Text(dc,Math.Max(1,waiting).ToString(),w-21,cy,11.5,"FB8A55",16,true,true);
         }else if(ended){
-            dc.DrawEllipse(null,new Pen(Ink("6FBF8F"),1.5),new Point(w-20,17),6.5,6.5);
-            Box(dc,w-22.2,14.8,4.4,4.4,2.2,"6FBF8F");
+            dc.DrawEllipse(null,new Pen(Ink("6FBF8F"),1.4),new Point(w-18,cy),6,6);
+            Box(dc,w-20,cy-2,4,4,2,"6FBF8F");
         }else if(idle){
-            Box(dc,w-22,14,6,6,3,"686870");
+            Box(dc,w-20,cy-3,6,6,3,"686870");
         }else{
             for(int i=0;i<4;i++){
-                double bh=4+8*(1+Math.Sin(tick*5.5+i*1.35))/2;
-                Box(dc,w-32+i*4.6,17-bh/2,2.1,bh,1.1,"5B9AFF");
+                double bh=3.6+7.4*(1+Math.Sin(tick*5.5+i*1.35))/2;
+                Box(dc,w-29+i*4.4,cy-bh/2,2,bh,1,"5B9AFF");
             }
         }
     }
@@ -410,64 +484,132 @@ class Capsule : FrameworkElement {
         var n=activeToast;
         string dot=n.Kind=="error"?"EA8A7D":n.Kind=="limit"?"D9B463":"6FBF8F";
         string tag=n.Kind=="error"?"执行出错":n.Kind=="limit"?"额度预警":"本轮完成";
-        Fox(dc,14,11,17);
-        Box(dc,39,16.5,6,6,3,dot);
-        Text(dc,tag,50,19.5,12,dot,140,true);
+        Fox(dc,12,10,16);
+        Box(dc,36,15.5,6,6,3,dot);
+        Text(dc,tag,47,18.5,12,dot,130,true);
         string timer=n.Paused?"已暂停":(n.RemainingMs/1000.0).ToString("0.0",CultureInfo.InvariantCulture)+"s";
-        var tFt=Format(timer,11.5,"8E8E93",false,true);
-        double rightX=w-15-tFt.Width;
-        dc.DrawText(tFt,new Point(rightX,19.5-tFt.Height/2));
+        var tFt=Format(timer,11,"8E8E93",false,true);
+        double rightX=w-14-tFt.Width;
+        dc.DrawText(tFt,new Point(rightX,18.5-tFt.Height/2));
         if(toastQueued>0){
             string q="+"+toastQueued;
-            var qFt=Format(q,11,"C7C7CC",false,true);
+            var qFt=Format(q,10.5,"C7C7CC",false,true);
             double qW=qFt.Width+10;
-            Box(dc,rightX-qW-7,11.5,qW,16,8,"14FFFFFF");
-            dc.DrawText(qFt,new Point(rightX-qW-2,19.5-qFt.Height/2));
+            Box(dc,rightX-qW-6,10.5,qW,16,8,"14FFFFFF");
+            dc.DrawText(qFt,new Point(rightX-qW-1,18.5-qFt.Height/2));
         }
-        Text(dc,String.IsNullOrEmpty(n.Title)?tag:n.Title,39,41,13,"F2F2F7",w-56,true);
-        if(!String.IsNullOrEmpty(n.Body))Text(dc,n.Body,39,59,12,"8E8E93",w-56,false);
-        double trackW=w-54;
-        Box(dc,39,74,trackW,2,1,"12FFFFFF");
+        Text(dc,String.IsNullOrEmpty(n.Title)?tag:n.Title,36,39,12.5,"F2F2F7",w-50,true);
+        if(!String.IsNullOrEmpty(n.Body))Text(dc,n.Body,36,56,11.5,"8E8E93",w-50,false);
+        double trackW=w-48;
+        Box(dc,36,70,trackW,2,1,"12FFFFFF");
         double ratio=n.DurationMs>0?Math.Max(0,Math.Min(1,n.RemainingMs/n.DurationMs)):0;
-        if(ratio>0)Box(dc,39,74,trackW*ratio,2,1,dot);
+        if(ratio>0)Box(dc,36,70,trackW*ratio,2,1,dot);
+    }
+    void DrawSingleSession(DrawingContext dc,double w){
+        double wy=0;
+        if(!String.IsNullOrEmpty(inlineWhisperText)){
+            var wr=new Rect(10,6,w-20,24);
+            dc.DrawRoundedRectangle(Ink("0AFFFFFF"),new Pen(Ink("10FFFFFF"),0.6),wr,8,8);
+            string wd=inlineWhisperKind=="error"?"EA8A7D":inlineWhisperKind=="limit"?"D9B463":"6FBF8F";
+            Box(dc,wr.X+9,wr.Y+9.2,5.5,5.5,2.8,wd);
+            Text(dc,inlineWhisperText,wr.X+20,wr.Y+12,11,"C7C7CC",wr.Width-28,false);
+            wy=30;
+        }
+        var entry=job;
+        var cardRect=RowRect(0);
+        bool onAction=hoverPoint.HasValue && (HitPinButton(hoverPoint.Value) || HitDodgeButton(hoverPoint.Value) || HitOpenKettu(hoverPoint.Value));
+        bool isSelected=selectedIndex==0;
+        bool isHovered=hoverPoint.HasValue && !onAction && cardRect.Contains(hoverPoint.Value);
+        if(isSelected){
+            dc.DrawRoundedRectangle(Ink("1B1C22"),new Pen(Ink("4D5B9AFF"),0.8),cardRect,12,12);
+        }else if(isHovered){
+            dc.DrawRoundedRectangle(Ink("151519"),new Pen(Ink("12FFFFFF"),0.6),cardRect,12,12);
+        }
+
+        // Line 1: Fox + #N Heading + Status dot/label
+        double topY=wy+21;
+        Fox(dc,12,topY-8,16);
+        string stateText=entry.State;
+        var stateFt=Format(stateText,11.5,StateHex(entry),false);
+        double stateX=w-13-stateFt.Width;
+        double dotX=stateX-9;
+        DrawRowHeading(dc,entry,34,topY,Math.Max(70,dotX-42));
+        Box(dc,dotX,topY-2.5,5,5,2.5,DotHex(entry));
+        dc.DrawText(stateFt,new Point(stateX,topY-stateFt.Height/2));
+
+        // Line 2: compact facts on left + subtle Pin / Dodge / Open Kettu icons on right
+        double botY=wy+48;
+        double maxMetaRight=PinButtonRect.Left-6;
+        double x=14;
+        bool hasPrev=false;
+        if(options.ShowPlan && entry.HasPlan){
+            Box(dc,x,botY-1.6,24,3.2,1.6,"1EFFFFFF");
+            double fillW=Math.Max(3,24.0*entry.plan.done/entry.plan.total);
+            Box(dc,x,botY-1.6,fillW,3.2,1.6,entry.Waiting?"FB8A55":"6FBF8F");
+            x+=29;
+            var pFt=Format(entry.plan.done+"/"+entry.plan.total,11,"C7C7CC",false,true);
+            dc.DrawText(pFt,new Point(x,botY-pFt.Height/2));
+            x+=pFt.Width+6;
+            hasPrev=true;
+        }
+        string dur=options.ShowDuration?entry.ShortDuration(now):null;
+        if(!String.IsNullOrEmpty(dur) && x<maxMetaRight-28){
+            if(hasPrev){Text(dc,"·",x,botY,11,"686870",8,false);x+=7;}
+            var dFt=Format(dur,11,"8E8E93",false,true);
+            dc.DrawText(dFt,new Point(x,botY-dFt.Height/2));
+            x+=dFt.Width+6;
+            hasPrev=true;
+        }
+        string info=Subtitle(entry);
+        if(!String.IsNullOrEmpty(info) && x<maxMetaRight-18){
+            if(hasPrev){Text(dc,"·",x,botY,11,"686870",8,false);x+=7;}
+            Text(dc,info,x,botY,11,"8E8E93",maxMetaRight-x,false);
+        }
+
+        DrawPinButton(dc,PinButtonRect);
+        DrawDodgeButton(dc,DodgeButtonRect);
+        var openR=OpenKettuRect;
+        bool hoverOpen=hoverPoint.HasValue && openR.Contains(hoverPoint.Value);
+        if(hoverOpen)Box(dc,openR.X,openR.Y,openR.Width,openR.Height,7,"16FFFFFF");
+        Text(dc,"↗",openR.X+6,openR.Y+openR.Height/2,12,hoverOpen?"F2F2F7":"7A7A84",12,false);
     }
     void DrawHeader(DrawingContext dc,double w){
-        Fox(dc,16,13.5,17);
-        bool singleRunning=!demo && !ended && waiting==0 && active==1;
-        string heading=demo?"模拟演示":(TotalRows==0 || singleRunning)?"Kettu Pulse":Summary;
-        var hFt=Format(heading,13,"F2F2F7",true);
-        double rightBound=ShowApprovalTrigger?ApprovalButtonRect.Left:OpenKettuRect.Left;
-        double maxHead=rightBound-50;
-        bool showUnread=!demo && unread>0 && TotalRows>0;
-        if(showUnread)maxHead-=56;
-        Text(dc,heading,42,22,13,"F2F2F7",Math.Max(60,maxHead),true);
+        double h=approvalOpen?ApprovalHeader:Header;
+        double cy=h/2.0;
+        Fox(dc,14,cy-8,16);
+        string heading=demo?"模拟演示":TotalRows==0?"Kettu Pulse":Summary;
+        var hFt=Format(heading,12.5,"F2F2F7",true);
+        double rightBound=ShowApprovalTrigger?ApprovalButtonRect.Left:(ShowHeaderTools?PinButtonRect.Left:OpenKettuRect.Left);
+        double maxHead=rightBound-44;
+        bool showUnread=!demo && unread>0 && TotalRows>0 && maxHead>100;
+        if(showUnread)maxHead-=52;
+        Text(dc,heading,36,cy,12.5,"F2F2F7",Math.Max(52,maxHead),true);
         if(showUnread){
-            double ux=42+Math.Min(hFt.Width,Math.Max(60,maxHead))+7;
-            Text(dc,"· "+unread+" 未读",ux,22,12,"5B9AFF",58,false,true);
+            double ux=36+Math.Min(hFt.Width,Math.Max(52,maxHead))+6;
+            Text(dc,"· "+unread+" 未读",ux,cy,11.5,"5B9AFF",52,false,true);
         }
-        // Only show orange approval badge when real approvals exist; when opened manually with 0 items, show quiet "返回".
+        // Only show orange approval badge when real approvals exist
         if(ShowApprovalTrigger){
             var btn=ApprovalButtonRect;
             bool hoverApp=hoverPoint.HasValue && btn.Contains(hoverPoint.Value);
-            if(approvalCount>0){
-                string bgHex=hoverApp?"38FA6E28":"24FA6E28";
-                string rimHex=hoverApp?"70FB8A55":"48FB8A55";
-                dc.DrawRoundedRectangle(Ink(bgHex),new Pen(Ink(rimHex),0.8),btn,13,13);
-                Box(dc,btn.X+10,btn.Y+10.2,5.5,5.5,2.8,"FA6E28");
-                string btnText=approvalOpen?"收起审批":"审批 "+approvalCount;
-                Text(dc,btnText,btn.X+20,btn.Y+13,11.5,"FB8A55",54,true);
-                Text(dc,approvalOpen?"▴":"▾",btn.Right-15,btn.Y+13,10,"FB8A55",12,false);
-            }else{
-                if(hoverApp)Box(dc,btn.X,btn.Y,btn.Width,btn.Height,8,"16FFFFFF");
-                Text(dc,"返回",btn.X+10,btn.Y+13,12,hoverApp?"F2F2F7":"8E8E93",28,false);
-            }
+            string bgHex=hoverApp?"38FA6E28":"24FA6E28";
+            string rimHex=hoverApp?"70FB8A55":"48FB8A55";
+            dc.DrawRoundedRectangle(Ink(bgHex),new Pen(Ink(rimHex),0.8),btn,12,12);
+            Box(dc,btn.X+8,btn.Y+btn.Height/2-2.6,5.2,5.2,2.6,"FA6E28");
+            string btnText=approvalOpen?"收起审批":"审批 "+approvalCount;
+            Text(dc,btnText,btn.X+17,btn.Y+btn.Height/2,11.5,"FB8A55",btn.Width-30,true);
+            Text(dc,approvalOpen?"▴":"▾",btn.Right-13,btn.Y+btn.Height/2,9.5,"FB8A55",11,false);
+        }
+        if(ShowHeaderTools){
+            DrawPinButton(dc,PinButtonRect);
+            DrawDodgeButton(dc,DodgeButtonRect);
         }
 
         // Quiet borderless "Kettu ↗" link (illuminates only on hover)
         var openR=OpenKettuRect;
         bool hoverOpen=hoverPoint.HasValue && openR.Contains(hoverPoint.Value);
-        if(hoverOpen)Box(dc,openR.X,openR.Y,openR.Width,openR.Height,8,"16FFFFFF");
-        Text(dc,"Kettu ↗",openR.X+7,openR.Y+13,12,hoverOpen?"F2F2F7":"8E8E93",48,false);
+        if(hoverOpen)Box(dc,openR.X,openR.Y,openR.Width,openR.Height,7,"16FFFFFF");
+        Text(dc,"Kettu ↗",openR.X+5,openR.Y+openR.Height/2,11.5,hoverOpen?"F2F2F7":"8E8E93",44,false);
     }
     void DrawRowHeading(DrawingContext dc,Job entry,double x,double y,double maxWidth){
         string full=Heading(entry);
@@ -475,14 +617,14 @@ class Capsule : FrameworkElement {
             int sep=full.IndexOf("  ",StringComparison.Ordinal);
             string num=full.Substring(0,sep);
             string rest=full.Substring(sep+2);
-            var nFt=Format(num,12.5,"686870",false,true);
-            if(nFt.Width+24<maxWidth){
+            var nFt=Format(num,12,"686870",false,true);
+            if(nFt.Width+20<maxWidth){
                 dc.DrawText(nFt,new Point(x,y-nFt.Height/2));
-                Text(dc,rest,x+nFt.Width+6,y,13,"F2F2F7",maxWidth-nFt.Width-6,true);
+                Text(dc,rest,x+nFt.Width+5,y,12.5,"F2F2F7",maxWidth-nFt.Width-5,true);
                 return;
             }
         }
-        Text(dc,full,x,y,13,"F2F2F7",maxWidth,true);
+        Text(dc,full,x,y,12.5,"F2F2F7",maxWidth,true);
     }
     void DrawRow(DrawingContext dc,Job entry,int index,double y){
         bool oneLine=CompactRows;
@@ -499,72 +641,72 @@ class Capsule : FrameworkElement {
             dc.DrawRoundedRectangle(Ink("121215"),new Pen(Ink("0EFFFFFF"),0.6),rect,10,10);
         }
         string stateText=entry.State;
-        var stateFt=Format(stateText,12,StateHex(entry),false);
-        double rightEdge=CardWidth-16;
+        var stateFt=Format(stateText,11.5,StateHex(entry),false);
+        double rightEdge=CardWidth-14;
         double stateX=rightEdge-stateFt.Width;
-        double dotX=stateX-10;
+        double dotX=stateX-9;
 
         if(oneLine){
             double cy=y+h/2;
             string fact=options.ShowPlan && entry.HasPlan?entry.plan.done+"/"+entry.plan.total:
                 options.ShowDuration?entry.ShortDuration(now):null;
-            double titleMax=dotX-24;
+            double titleMax=dotX-22;
             if(!String.IsNullOrEmpty(fact)){
-                var fFt=Format(fact,11.5,"8E8E93",false,true);
-                dc.DrawText(fFt,new Point(dotX-fFt.Width-10,cy-fFt.Height/2));
-                titleMax=dotX-fFt.Width-28;
+                var fFt=Format(fact,11,"8E8E93",false,true);
+                dc.DrawText(fFt,new Point(dotX-fFt.Width-9,cy-fFt.Height/2));
+                titleMax=dotX-fFt.Width-26;
             }
-            DrawRowHeading(dc,entry,16,cy,Math.Max(80,titleMax));
+            DrawRowHeading(dc,entry,14,cy,Math.Max(70,titleMax));
             Box(dc,dotX,cy-2.5,5,5,2.5,DotHex(entry));
             dc.DrawText(stateFt,new Point(stateX,cy-stateFt.Height/2));
             return;
         }
-        // Two-line row (1-4 sessions)
-        double topY=y+15;
-        DrawRowHeading(dc,entry,16,topY,Math.Max(100,dotX-24));
+        // Two-line row (2-4 sessions)
+        double topY=y+14;
+        DrawRowHeading(dc,entry,14,topY,Math.Max(80,dotX-22));
         Box(dc,dotX,topY-2.5,5,5,2.5,DotHex(entry));
         dc.DrawText(stateFt,new Point(stateX,topY-stateFt.Height/2));
 
-        double botY=y+36;
-        double x=16;
+        double botY=y+33;
+        double x=14;
         bool hasPrev=false;
         if(options.ShowPlan && entry.HasPlan){
-            Box(dc,x,botY-1.8,30,3.6,1.8,"1EFFFFFF");
-            double fillW=Math.Max(3,30.0*entry.plan.done/entry.plan.total);
-            Box(dc,x,botY-1.8,fillW,3.6,1.8,entry.Waiting?"FB8A55":"6FBF8F");
-            x+=36;
-            var pFt=Format(entry.plan.done+"/"+entry.plan.total,11.5,"C7C7CC",false,true);
+            Box(dc,x,botY-1.6,26,3.2,1.6,"1EFFFFFF");
+            double fillW=Math.Max(3,26.0*entry.plan.done/entry.plan.total);
+            Box(dc,x,botY-1.6,fillW,3.2,1.6,entry.Waiting?"FB8A55":"6FBF8F");
+            x+=31;
+            var pFt=Format(entry.plan.done+"/"+entry.plan.total,11,"C7C7CC",false,true);
             dc.DrawText(pFt,new Point(x,botY-pFt.Height/2));
-            x+=pFt.Width+8;
+            x+=pFt.Width+7;
             hasPrev=true;
         }
         string dur=options.ShowDuration?entry.Duration(now):null;
-        if(!String.IsNullOrEmpty(dur)){
-            if(hasPrev){Text(dc,"·",x,botY,11.5,"686870",10,false);x+=9;}
-            var dFt=Format(dur,11.5,"8E8E93",false);
+        if(!String.IsNullOrEmpty(dur) && x<rightEdge-40){
+            if(hasPrev){Text(dc,"·",x,botY,11,"686870",8,false);x+=8;}
+            var dFt=Format(dur,11,"8E8E93",false);
             dc.DrawText(dFt,new Point(x,botY-dFt.Height/2));
-            x+=dFt.Width+8;
+            x+=dFt.Width+7;
             hasPrev=true;
         }
         string info=Subtitle(entry);
-        if(!String.IsNullOrEmpty(info) && x<rightEdge-24){
-            if(hasPrev){Text(dc,"·",x,botY,11.5,"686870",10,false);x+=9;}
-            Text(dc,info,x,botY,11.5,"8E8E93",rightEdge-x,false);
+        if(!String.IsNullOrEmpty(info) && x<rightEdge-20){
+            if(hasPrev){Text(dc,"·",x,botY,11,"686870",8,false);x+=8;}
+            Text(dc,info,x,botY,11,"8E8E93",rightEdge-x,false);
         }
     }
     void DrawSessions(DrawingContext dc,double w,double h){
         double y=Header+2;
         if(!String.IsNullOrEmpty(inlineWhisperText)){
-            var wr=new Rect(16,y,w-32,26);
-            dc.DrawRoundedRectangle(Ink("0AFFFFFF"),new Pen(Ink("10FFFFFF"),0.6),wr,9,9);
+            var wr=new Rect(14,y,w-28,24);
+            dc.DrawRoundedRectangle(Ink("0AFFFFFF"),new Pen(Ink("10FFFFFF"),0.6),wr,8,8);
             string wd=inlineWhisperKind=="error"?"EA8A7D":inlineWhisperKind=="limit"?"D9B463":"6FBF8F";
-            Box(dc,wr.X+10,wr.Y+10,5.5,5.5,2.8,wd);
-            Text(dc,inlineWhisperText,wr.X+22,wr.Y+13,11.5,"C7C7CC",wr.Width-32,false);
-            y+=32;
+            Box(dc,wr.X+9,wr.Y+9.2,5.5,5.5,2.8,wd);
+            Text(dc,inlineWhisperText,wr.X+20,wr.Y+12,11,"C7C7CC",wr.Width-28,false);
+            y+=30;
         }
         if(TotalRows==0){
-            Text(dc,"暂无活动会话",16,y+18,13,"C7C7CC",w-32,true);
-            Text(dc,"Kettu 在线空闲",16,y+38,12,"686870",w-32,false);
+            Text(dc,"暂无活动会话",14,y+15,12.5,"C7C7CC",w-28,true);
+            Text(dc,"Kettu 在线空闲",14,y+33,11.5,"686870",w-28,false);
             return;
         }
         double rowH=CompactRows?RowOneLine:RowTwoLine;
@@ -573,7 +715,7 @@ class Capsule : FrameworkElement {
             var entry=Row(i);
             if(groups && (i==0 || Group(entry)!=Group(Row(i-1)))){
                 int grpCount=entry.Ended?removed:entry.Waiting?waiting:active;
-                Text(dc,Group(entry)+" "+grpCount,16,y+11,11.5,"686870",160,false);
+                Text(dc,Group(entry)+" "+grpCount,14,y+10,11,"686870",150,false);
                 y+=Section;
             }
             DrawRow(dc,entry,i,y);
@@ -582,9 +724,9 @@ class Capsule : FrameworkElement {
         if(OverflowCount>0){
             var mr=MoreRowRect();
             bool hm=hoverPoint.HasValue && mr.Contains(hoverPoint.Value);
-            if(hm)Box(dc,mr.X,mr.Y,mr.Width,mr.Height,9,"17171B");
-            Text(dc,"还有 "+OverflowCount+" 个活动会话",16,mr.Y+mr.Height/2,12,hm?"F2F2F7":"8E8E93",240,false);
-            Text(dc,"打开 Kettu ↗",w-88,mr.Y+mr.Height/2,12,hm?"F2F2F7":"8E8E93",74,false);
+            if(hm)Box(dc,mr.X,mr.Y,mr.Width,mr.Height,8,"17171B");
+            Text(dc,"还有 "+OverflowCount+" 个活动会话",14,mr.Y+mr.Height/2,11.5,hm?"F2F2F7":"8E8E93",210,false);
+            Text(dc,"打开 Kettu ↗",w-80,mr.Y+mr.Height/2,11.5,hm?"F2F2F7":"8E8E93",68,false);
         }
     }
     protected override void OnRender(DrawingContext dc){
@@ -596,9 +738,13 @@ class Capsule : FrameworkElement {
             else DrawCompact(dc,w);
             return;
         }
+        if(IsSingleExpanded){
+            DrawSingleSession(dc,w);
+            return;
+        }
         DrawHeader(dc,w);
         if(approvalOpen){
-            dc.DrawLine(new Pen(Ink("10FFFFFF"),0.6),new Point(0,Header),new Point(w,Header));
+            dc.DrawLine(new Pen(Ink("10FFFFFF"),0.6),new Point(0,ApprovalHeader),new Point(w,ApprovalHeader));
             return;
         }
         DrawSessions(dc,w,h);
