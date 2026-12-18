@@ -4,6 +4,9 @@
 const origin = 'http://127.0.0.1:49371'
 const autoUrlRe = /^http:\/\/127\.0\.0\.1:49371\/p\/([0-9a-f]{32})\/?$/
 const cardTtl = 300000
+// Keep unsent notices in memory for a short handshake gap, never extend their original TTL.
+const reconnectGrace = 12000
+let disconnectedAt = 0
 const call = (...args) => kettu.call(...args)
 const cards = new Map(), seen = new Set(), events = new Map(), notices = []
 let epoch = 0, onlineUntil = 0, result = null
@@ -65,9 +68,12 @@ function x25519(scalarBytes, uBytes) {
 function isAllZero(b) { let v = 0; for (let i = 0; i < b.length; i++) v |= b[i]; return v === 0 }
 async function sha256Hex(data) { return (await call('crypto.sha256', { data })).hex }
 
-function reset() {
+function reset(transient = false) {
   epoch++
-  cards.clear()
+  if (!transient) {
+    cards.clear()
+    disconnectedAt = 0
+  } else if (!disconnectedAt) disconnectedAt = Date.now()
   notices.length = 0
   onlineUntil = 0
   result = null
@@ -77,7 +83,8 @@ function reset() {
 // Visual settings belong to the desktop companion. Keep live requests intact.
 const visualKeys = new Set(['capsuleMode', 'capsuleMotion', 'bandBrightness', 'flowSpeed'])
 kettu.on('settings.changed', change => {
-  if (!change || !visualKeys.has(change.key)) reset()
+  if (change && (visualKeys.has(change.key) || change.key === 'preview')) return
+  reset()
 })
 
 function pushNotice(item) {
@@ -133,14 +140,23 @@ kettu.on('channel.notice', async n => {
   }
   const r = n.request
   if (n.kind !== 'permission' || !r || !complete(r.id, 200)) return
-  if (seen.has(r.id)) { cards.delete(r.id); return }
+  pruneCards(now)
+  const previous = cards.get(r.id)
+  if (seen.has(r.id) && !previous) return
+  const valid = r.kind === 'execute' && complete(n.title, 200) && complete(r.tool, 200) &&
+    complete(r.command, 2048) && Array.isArray(r.paths) && r.paths.length <= 8 && r.paths.every(p => complete(p, 256))
+  if (previous) {
+    // Identical redelivery keeps the original token and expiration. Conflicts invalidate both.
+    if (!valid || previous.tool !== r.tool || previous.title !== n.title || previous.command !== r.command ||
+        JSON.stringify(previous.paths) !== JSON.stringify(r.paths)) cards.delete(r.id)
+    return
+  }
   if (seen.size >= 4096) return
   seen.add(r.id)
-  if (now >= onlineUntil || cards.size >= 8 || r.kind !== 'execute' ||
-      !complete(n.title, 200) || !complete(r.tool, 200) || !complete(r.command, 2048) ||
-      !Array.isArray(r.paths) || r.paths.length > 8 || !r.paths.every(p => complete(p, 256))) return
+  if (!valid || cards.size >= 8) return
+  if (!disconnectedAt && now >= onlineUntil) disconnectedAt = onlineUntil || now
   const card = {
-    id: r.id, title: n.title, tool: r.tool, command: r.command, paths: r.paths,
+    id: r.id, title: n.title, tool: r.tool, command: r.command, paths: r.paths.slice(),
     expires: now + cardTtl, token: null
   }
   cards.set(r.id, card)
@@ -264,18 +280,26 @@ async function exchange() {
   }
   const hello = await post('hello', { at: Date.now() })
   if (!/^[a-f0-9]{48}$/.test(hello.challenge) || Math.abs(hello.at - Date.now()) > 4000) throw Error()
-  const preview = hello.show && await call('settings.get', 'preview') === true
   if (generation !== epoch) throw Error()
-  const sessions = await rows(hello.show, preview, hello.visible)
-  for (const [id, c] of cards) if (Date.now() >= c.expires || !hello.titles) cards.delete(id)
+  if (hello.titles !== true) cards.clear()
+  // Optional session previews must not consume the short approval handshake or abort delivery.
+  let sessions
+  if (!cards.size && !result) {
+    try {
+      const preview = hello.show && await call('settings.get', 'preview') === true
+      sessions = await rows(hello.show, preview, hello.visible)
+    } catch { sessions = await rows(false, false, []) }
+  } else sessions = await rows(false, false, [])
+  pruneCards(Date.now())
   const freshNotices = notices.filter(n => Date.now() - n.at <= 15000)
   if (generation !== epoch || Math.abs(hello.at - Date.now()) > 3500) throw Error()
-  const sent = [...cards.values()].filter(c => c.token)
+  const sent = hello.titles === true ? [...cards.values()].filter(c => c.token) : []
   const reply = await post('sync', { challenge: hello.challenge, sessions, cards: sent, notices: freshNotices, result })
   if (reply.challenge !== hello.challenge || Math.abs(hello.at - Date.now()) > 4000) throw Error()
   result = null
   notices.length = 0
-  onlineUntil = hello.titles ? Date.now() + 3500 : 0
+  disconnectedAt = 0
+  onlineUntil = hello.titles === true ? Date.now() + 3500 : 0
   if (!reply.token) return
   const c = sent.find(x => x.token === reply.token)
   if (!c || cards.get(c.id) !== c || !['allow_once', 'deny'].includes(reply.decision) ||
@@ -289,9 +313,21 @@ async function exchange() {
   if (epoch === generation) result = { token: c.token, ok }
 }
 
+function pruneCards(now) {
+  for (const [id, c] of cards) {
+    if (now >= c.expires || now < c.expires - cardTtl ||
+        (disconnectedAt && now - Math.max(disconnectedAt, c.expires - cardTtl) >= reconnectGrace)) cards.delete(id)
+  }
+}
 async function tick() {
-  if (onlineUntil && onlineUntil <= Date.now()) reset()
-  try { await exchange() } catch { reset() }
+  const now = Date.now()
+  if (onlineUntil && onlineUntil <= now) {
+    disconnectedAt = onlineUntil
+    reset(true)
+  }
+  pruneCards(now)
+  const generation = epoch
+  try { await exchange() } catch { if (epoch === generation) reset(true) }
   setTimeout(tick, 1200)
 }
 setTimeout(tick, 100)

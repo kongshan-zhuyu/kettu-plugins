@@ -132,7 +132,8 @@ sealed class PulseBridge {
     }
     internal void Configure(bool active,bool allowTitles,bool expanded,bool allowPreview){
         lock(gate){
-            if(!active || titles!=allowTitles || preview!=allowPreview)Clear();
+            if(!active || titles!=allowTitles)Clear();
+            if(!allowPreview)foreach(var row in rows)row.preview=null;
             enabled=active;titles=allowTitles;preview=allowPreview;
             show=titles && expanded;
             if(!show && visible.Length!=0)visible=new string[0];
@@ -172,13 +173,13 @@ sealed class PulseBridge {
     }
     internal Card[] Pending {
         get{lock(gate){
-            if(!Live || !titles)return new Card[0];
+            if(!Live || !titles || awaiting!=null)return new Card[0];
             return cards.Where(c=>c.expires>Now && c.token!=awaiting).ToArray();
         }}
     }
     internal int PendingCount {
         get{lock(gate){
-            if(!Live || !titles)return 0;
+            if(!Live || !titles || awaiting!=null)return 0;
             return cards.Count(c=>c.expires>Now && c.token!=awaiting);
         }}
     }

@@ -665,7 +665,6 @@ partial class Pulse : Window {
         openerMode=OpenerMode.None;
         ui.selectedIndex=-1;
         demoUntil=state.expandUntil=0;
-        foreach(var ended in state.gone)ended.endExpandedUntil=0;
         requireLeaveBeforeHover=!clearRequireLeave;
         ReleaseAllCapture();
         SetInteractiveFocus(false);
@@ -737,19 +736,19 @@ partial class Pulse : Window {
 
         if(inside){
             pointerInside=true;
-            if(!requireLeaveBeforeHover && ui.expanded && !approvalOpen && !explicitPinned && !ui.demo && options!=null && options.HoverExpand && (!onlyAlerts || listUntil<=t)){
+            if(!requireLeaveBeforeHover && ui.expanded && !approvalOpen && !explicitPinned && !ui.demo && options!=null && options.HoverExpand && listUntil>t && !onlyAlerts){
                 hover=true;
                 openerMode=OpenerMode.Hover;
                 listUntil=0;
             }
             outsideSince=-1;
 
-            if(activeToast!=null)activeToast.Paused=true;
+            if(activeToast!=null)activeToast.Paused=!requireLeaveBeforeHover;
             if(requireLeaveBeforeHover || t<dodgeUntil || buttonsDown){
                 dwellSince=-1;
                 return;
             }
-            if(!ui.expanded && !approvalOpen && options!=null && options.HoverExpand && !ui.IsGrown){
+            if(!hover && !explicitPinned && !ui.demo && !approvalOpen && options!=null && options.HoverExpand && !ui.IsGrown){
                 if(smoothedSpeed>MaxHoverSpeedPxMs || dwellSince<0){
                     dwellSince=t;
                 }else if(t-dwellSince>=HoverDwellSec){
@@ -761,7 +760,7 @@ partial class Pulse : Window {
             dwellSince=-1;
             requireLeaveBeforeHover=false;
             if(activeToast!=null)activeToast.Paused=false;
-            bool emptyDrawer=approvalOpen && settleDecision==null && PendingApprovalCount()==0;
+            bool emptyDrawer=approvalOpen && PendingApprovalCount()==0;
             if(emptyDrawer || (!approvalOpen && !explicitPinned && (hover || (ui.expanded && t>=listUntil && t>=demoUntil)))){
                 if(outsideSince<0)outsideSince=t;
                 if(t-outsideSince>=HoverLeaveGraceSec){
@@ -1039,7 +1038,6 @@ partial class Pulse : Window {
     // The same presentation logic is driven by the offline suite with synthetic data.
     bool Present(double t,bool fullscreen){
         if(options==null || (options.HideFullscreen && fullscreen)){if(approvalOpen)CloseApproval(false);ReleaseAllCapture();SetInteractiveFocus(false);SetMousePassThrough(true);ui.titles.Clear();return false;}
-        AdvanceSettleIfDue(t);
         bool dodged=!approvalOpen && t<dodgeUntil;
         bool manual=!dodged && t<listUntil && CanExpand;
         bool ended;
@@ -1056,9 +1054,14 @@ partial class Pulse : Window {
         if(job==null && (approvalOpen || activeToast!=null))job=new Job{status="idle",hostId="local"};
         if(job==null){ReleaseAllCapture();SetInteractiveFocus(false);SetMousePassThrough(true);ui.titles.Clear();return false;}
         bool pinned=explicitPinned && !demo && !approvalOpen && !dodged;
-        bool showToast=activeToast!=null && ui.appearance.Mode==PulseMode.Minimal;
+        bool showToast=activeToast!=null && (ui.appearance.Mode==PulseMode.Minimal ||
+            activeToast.Kind=="done" || activeToast.Kind=="ended");
         bool expand=approvalOpen || pinned || demo || manual || (!dodged && !showToast && (options.HoverExpand || inspecting) && hover)
-            || (!dodged && job.Waiting && t<state.expandUntil) || (!dodged && state.gone.Any(x=>t<x.endExpandedUntil));
+            || (!dodged && job.Waiting && t<state.expandUntil);
+        if(!expand && ui.expanded && pointerInside){
+            requireLeaveBeforeHover=true;
+            dwellSince=-1;
+        }
         if(!expand && openerMode==OpenerMode.Pinned){explicitPinned=false;openerMode=OpenerMode.None;SetInteractiveFocus(false);}
         ui.options=options;ui.notch=!bottom && options.Style=="notch";
         ui.job=job;ui.demo=demo;ui.removed=demo?(ended?1:0):state.Finished;
@@ -1169,6 +1172,8 @@ partial class Pulse : Window {
         bool wasApproval=ui.approvalOpen;
         var display=Desktop.Target(options.Monitor);
         if(display.work.Width<=0 || !Present(t,display.fullscreen)){
+            // A card first seen while hidden must still surface once the monitor is available.
+            if(bridge!=null && bridge.PendingCount>0)autoShownTokens.Clear();
             if(approvalOpen)CloseApproval(false);
             if(bridge!=null)bridge.Configure(true,titlesItem.Checked,false,options.Preview);
             if(IsVisible)Hide();
@@ -1187,7 +1192,14 @@ partial class Pulse : Window {
         }
         bool modeChanged=!IsVisible || ui.expanded!=wasExpanded || ui.IsGrown!=wasGrown || ui.approvalOpen!=wasApproval;
         Position(display);
-        if(!IsVisible){Show();Position(display);}
+        if(!IsVisible){
+            // WPF can re-apply its initial bounds on Show. Reveal only after native placement.
+            double opacity=Opacity;
+            Opacity=0;
+            Show();
+            Position(display);
+            Opacity=opacity;
+        }
         if(!ui.Animate && scale.HasAnimatedProperties){
             scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);

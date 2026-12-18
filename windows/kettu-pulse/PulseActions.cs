@@ -13,7 +13,6 @@ using Forms = System.Windows.Forms;
 
 partial class Pulse {
     internal const long ApprovalArmMs=300;
-    internal const double SettleSeconds=0.56;
     internal PulseBridge bridge;
     internal AutoIdentity autoIdentity;
     internal bool legacyBroken, isUnpairedState;
@@ -22,9 +21,6 @@ partial class Pulse {
     internal Border approvalHost;
     internal bool approvalOpen, approvalExpired, approvalHadCards;
     internal long approvalArmedAt;
-    internal string settleDecision;
-    internal double settleUntil;
-    internal int settleRemaining;
     string approvalSignature;
     readonly HashSet<string> autoShownTokens=new HashSet<string>(StringComparer.Ordinal);
     readonly List<TextBlock> liveDetailTexts=new List<TextBlock>();
@@ -250,7 +246,6 @@ partial class Pulse {
         ReleaseAllCapture();
         approvalOpen=true;
         approvalExpired=false;
-        settleDecision=null;settleUntil=0;
         var cards=CurrentPendingCards();
         approvalHadCards=cards.Length>0;
         approvalArmedAt=PulseBridge.UtcNowMs;
@@ -265,7 +260,6 @@ partial class Pulse {
         approvalOpen=false;
         approvalExpired=false;
         approvalHadCards=false;
-        settleDecision=null;settleUntil=0;
         approvalSignature=null;
         listUntil=0;
         dwellSince=-1;
@@ -296,7 +290,6 @@ partial class Pulse {
     internal void ExpireApproval(){
         CancelPressed();
         ClearApprovalDetails();
-        settleDecision=null;settleUntil=0;
         approvalExpired=true;
         approvalSignature=null;
         if(approvalOpen)SyncApprovalPanel();
@@ -311,13 +304,15 @@ partial class Pulse {
         }
         bool hasFresh=cards.Any(c=>!autoShownTokens.Contains(c.token));
         foreach(var c in cards)autoShownTokens.Add(c.token);
-        if(hasFresh && !approvalOpen && settleDecision==null){ui.demo=false;OpenApproval(true);}
+        if(hasFresh && !approvalOpen){ui.demo=false;OpenApproval(true);}
     }
     internal bool CompleteApproval(PulseBridge link,string token,string id,string decision,long nowMs){
-        if(!approvalOpen || ui.demo || !titlesItem.Checked || link==null || bridge!=link)return false;
+        if(!approvalOpen || ui.demo || !titlesItem.Checked || options==null || link==null || bridge!=link)return false;
         if(nowMs-approvalArmedAt<ApprovalArmMs)return false;
         var current=control.Read();
-        if(current==null || current.Id!=pairedId || !current.LocalEndpoint){
+        if(current==null || current.Id!=pairedId || !current.LocalEndpoint ||
+            (link.IsAutoMode ? current.EndpointFingerprint!=options.EndpointFingerprint ||
+             current.ClientFingerprint!=options.ClientFingerprint : !current.BareLocalEndpoint)){
             ExpireApproval();
             return false;
         }
@@ -330,33 +325,14 @@ partial class Pulse {
             ExpireApproval();
             return false;
         }
-        // Clear details immediately and enter brief per-card feedback beat before next card or settle back!
-        ClearApprovalDetails();
-        approvalHadCards=false;
-        approvalExpired=false;
-        settleDecision=decision;
-        settleRemaining=link.PendingCount;
-        settleUntil=Now+SettleSeconds;
-        approvalSignature=null;
-        SyncApprovalPanel();
-        if(tray.Visible)Refresh();
+        // A decision is not an acknowledgement. Do not show a success or details frame.
+        // Another card may open only when the bridge can accept its independent decision.
+        autoShownTokens.Clear();
+        state.expandUntil=0;
+        hover=false;
+        requireLeaveBeforeHover=true;
+        CloseApproval(explicitPinned);
         return true;
-    }
-    internal void AdvanceSettleIfDue(double t){
-        if(settleDecision==null || t<settleUntil)return;
-        settleDecision=null;settleUntil=0;approvalSignature=null;
-        var remaining=CurrentPendingCards();
-        if(remaining.Length>0){
-            ReleaseAllCapture();
-            approvalOpen=true;
-            approvalHadCards=true;
-            approvalExpired=false;
-            approvalArmedAt=PulseBridge.UtcNowMs;
-            openerMode=OpenerMode.Request;
-            SyncApprovalPanel();
-        }else{
-            CloseApproval(hover);
-        }
     }
     internal void SyncApprovalPanel(){
         if(approvalHost==null)return;
@@ -367,17 +343,6 @@ partial class Pulse {
         double innerW=Math.Max(200,ui.CardWidth-32);
         approvalHost.Width=innerW;
         approvalHost.MaxWidth=innerW;
-        if(settleDecision!=null){
-            string sig="settle:"+settleDecision+":"+settleRemaining;
-            if(sig!=approvalSignature){
-                ClearApprovalDetails();
-                approvalHost.Child=BuildSettleView(settleDecision,settleRemaining);
-                approvalSignature=sig;
-            }
-            MeasureDrawerHeight(innerW,62,120);
-            approvalHost.Visibility=Visibility.Visible;
-            return;
-        }
         var cards=CurrentPendingCards();
         if(cards.Length>0){
             approvalHadCards=true;
@@ -681,34 +646,6 @@ partial class Pulse {
             Child=body
         });
         return outer;
-    }
-    UIElement BuildSettleView(string decision,int remaining){
-        bool allow=decision=="allow_once";
-        var row=new DockPanel{LastChildFill=true,Margin=new Thickness(0,4,0,2),Focusable=false};
-        var sub=new TextBlock{
-            Text=remaining>0?"切换下一条（余 "+remaining+"）…":"正在回到进度…",
-            FontSize=11.5,Foreground=BrushOf("8E8E93"),FontFamily=UiFonts.UiFamily,
-            VerticalAlignment=VerticalAlignment.Center,Focusable=false
-        };
-        DockPanel.SetDock(sub,Dock.Right);
-        row.Children.Add(sub);
-        var left=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Focusable=false};
-        left.Children.Add(new Border{
-            Width=20,Height=20,CornerRadius=new CornerRadius(10),Margin=new Thickness(0,0,9,0),
-            Background=BrushOf(allow?"286FBF8F":"28EA8A7D"),Focusable=false,
-            Child=new TextBlock{
-                Text=allow?"✓":"×",FontSize=12,FontWeight=FontWeights.SemiBold,
-                Foreground=BrushOf(allow?"6FBF8F":"EA8A7D"),
-                HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Focusable=false
-            }
-        });
-        left.Children.Add(new TextBlock{
-            Text="已转达「"+(allow?"允许一次":"拒绝")+"」",FontSize=12.5,
-            Foreground=BrushOf("F2F2F7"),FontFamily=UiFonts.UiFamily,
-            VerticalAlignment=VerticalAlignment.Center,Focusable=false
-        });
-        row.Children.Add(left);
-        return row;
     }
     UIElement BuildExpiredView(){
         var stack=new StackPanel{Orientation=Orientation.Vertical,Focusable=false};

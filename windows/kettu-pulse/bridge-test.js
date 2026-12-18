@@ -67,7 +67,7 @@ class Test {
   execFileSync(join(process.env.WINDIR, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe'), [
     '/nologo', '/r:System.Numerics.dll', '/r:System.Security.dll', '/r:System.Web.Extensions.dll',
     '/out:' + exe, join(__dirname, 'PulseAuth.cs'), join(__dirname, 'PulseBridge.cs'), harness
-  ])
+  ], { windowsHide: true })
 
   const src = fs.readFileSync(join(__dirname, '../../plugins/kettu-pulse/main.js'), 'utf8')
     .replaceAll('49371', String(port))
@@ -141,8 +141,11 @@ class Test {
     await rt.getTick()()
     assert.equal(await askAuto('live'), 'down')
 
+    const cold = { channel: 'pulse', kind: 'permission', title: '冷启动',
+      request: { kind: 'execute', id: 'cold', tool: 'Shell', command: 'echo test', paths: [] } }
     // 1c. Correct server fingerprint in URL, but desktop hasn't seen client status fp yet -> rejected
     autoSettings.endpoint = `${endpoint}/p/${serverFp}`
+    await rt.listeners['channel.notice'](cold)
     await rt.getTick()()
     assert.equal(await askAuto('live'), 'down')
     assert.ok(rt.statusLog.length >= 1)
@@ -156,6 +159,15 @@ class Test {
     assert.equal(await askAuto('live'), 'live')
     assert.equal(rt.getStorageWrites(), 0, 'zero secrets written to storage')
 
+    assert.equal(await askAuto('card'), 'cold', 'cold event survives failed initial handshake')
+    assert.equal(rt.answers.length, 0)
+    const original = rt.getSnapshot().cards[0]
+    await rt.listeners['channel.notice'](cold)
+    await rt.getTick()()
+    assert.deepEqual(rt.getSnapshot().cards[0], original, 'duplicate has same TTL and token')
+    await rt.listeners['channel.notice']({ ...cold, request: { ...cold.request, command: 'echo conflict' } })
+    await rt.getTick()()
+    assert.equal(await askAuto('card'), 'none')
     // 1e. Replay auth & Browser Origin rejected
     await assert.rejects(fetch(endpoint + '/pulse', rt.getAuth()))
     await assert.rejects(fetch(endpoint + '/pulse', { ...rt.getSync(), headers: { ...rt.getSync().headers, Origin: 'https://evil.invalid' } }))
@@ -164,10 +176,26 @@ class Test {
     assert.equal(await askAuto('off'), 'off')
     assert.equal(await askAuto('on'), 'on')
     assert.equal(await askAuto('live'), 'down')
+    const retry = { ...cold, request: { ...cold.request, id: 'reconnect' } }
+    await rt.listeners['channel.notice'](retry)
     await rt.getTick()() // old ephemeral sessionKey rejected -> reset()
     await rt.getTick()() // fresh X25519 auth -> live!
     assert.equal(await askAuto('live'), 'live')
 
+    assert.equal(await askAuto('card'), 'reconnect')
+    await rt.listeners['channel.notice']({ ...retry, request: { ...retry.request, kind: 'edit' } })
+    await rt.getTick()()
+    assert.equal(await askAuto('card'), 'none')
+    await askAuto('off')
+    await rt.getTick()()
+    await rt.getTick()()
+    await rt.listeners['channel.notice']({ ...cold, request:{ ...cold.request, id:'no-titles' } })
+    await rt.getTick()()
+    assert.equal(rt.getSnapshot().cards.length, 0, 'disabled titles never transmit cards')
+    await askAuto('on')
+    await rt.getTick()()
+    await rt.getTick()()
+    assert.equal(await askAuto('card'), 'none', 'no revival after title opt-out')
     // 1g. Real-event notices (planLimits, error, turnEnded) + 5m TTL approval over auto-auth
     rt.listeners['session.turnEnded']({ session: { id: 's', state: 'ready' }, outcome: 'cancelled' })
     rt.listeners['channel.notice']({ channel: 'pulse', kind: 'planLimits', title: '额度预警', text: '剩余 12%' })
@@ -251,10 +279,19 @@ class Test {
       channel: 'pulse', kind: 'permission', title: '同名',
       request: { kind: 'execute', tool: 'Shell', id, paths: [], command }
     })
+    await notice('legacy-cold')
+    await tick()
+    assert.equal(await askLeg('card'), 'legacy-cold')
+    await notice('legacy-cold', 'echo conflict')
     await tick()
     assert.equal(await askLeg('live'), 'live')
     await assert.rejects(fetch(endpoint2 + '/pulse', sync))
     await notice('bad', 'echo …')
+    await notice('line', 'echo first\necho second')
+    await notice('oversize', 'a'.repeat(2049))
+    await listeners['channel.notice']({channel:'pulse',kind:'permission',title:'无转达请求'})
+    await listeners['channel.notice']({channel:'pulse',kind:'permission',title:'编辑',
+      request:{kind:'edit',id:'file',tool:'Edit',paths:[],command:'echo test'}})
     await notice('conflict'); await notice('conflict', 'echo changed')
     await notice('one'); await notice('two')
     await tick()
@@ -268,6 +305,11 @@ class Test {
     legSettings.preview = true; replyText = 'token=private'
     await tick(); assert.equal(reads, 1); assert.equal(snapshot.sessions[0].preview, '')
     await notice('host-expired'); await tick()
+    assert.equal(reads, 1, 'preview read skipped during approval handshake')
+    assert.equal(await askLeg('card'), 'host-expired')
+    listeners['settings.changed']({key:'preview'})
+    await tick()
+    assert.equal(await askLeg('card'), 'host-expired', 'preview preference cannot erase approval')
     assert.equal(await askLeg('deny'), 'once')
     await tick(); await tick()
     assert.equal(snapshot.result.ok, false)
@@ -276,6 +318,13 @@ class Test {
     assert.equal(await askLeg('card'), 'none')
     await notice('third'); await tick(); assert.equal(await askLeg('allow_once'), 'once')
     forged = true; await tick(); forged = false; await tick()
+    assert.equal(answers.length, 2)
+    await notice('after-fault')
+    shift = 13000
+    await tick()
+    shift = 0
+    await tick()
+    assert.equal(await askLeg('card'), 'none', 'reconnect grace expires without reissuing a decision')
     assert.equal(answers.length, 2)
   } finally {
     legacyChild.stdin.end()

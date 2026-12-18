@@ -743,30 +743,8 @@ partial class Pulse {
         int awareness;
         Checks.Check(Desktop.GetProcessDpiAwareness(IntPtr.Zero,out awareness)==0 && awareness==2,
             "process is per-monitor DPI aware");
-        var screens=System.Windows.Forms.Screen.AllScreens;
-        // Exercise WPF layout as well as native positioning. Stay fully transparent and non-activating.
-        Opacity=0;
-        Position(Desktop.Target("primary"));
-        Show();
-        foreach(var screen in screens.Concat(new[]{System.Windows.Forms.Screen.PrimaryScreen})){
-            var d=Desktop.At(screen.Bounds.Location);
-            Position(d);
-            Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate{}));
-            Position(d);
-            var expected=Desktop.Layout(d,ui.CardWidth,ui.CardHeight,1,"center",false,false);
-            Checks.Check(d.screen==screen.Bounds && Desktop.Actual(hwnd)==expected && d.work.Contains(expected) &&
-                Opacity==0 && !ShowActivated && (GetWindowLong(hwnd,-20)&0x08000000)!=0,
-                "hidden no-activate HWND positioned at "+d.dpi+" DPI");
-            Checks.Check(Desktop.GetDpiForWindow(hwnd)==d.dpi,"window DPI matches target display");
-            Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate{}));
-            UpdateLayout();
-            var origin=ui.PointToScreen(new Point(0,0));
-            var corner=ui.PointToScreen(new Point(ui.CardWidth,ui.CardHeight));
-            Checks.Check(Math.Abs(origin.X-expected.Left)<=2 && Math.Abs(origin.Y-expected.Top)<=2 &&
-                Math.Abs(corner.X-expected.Right)<=2 && Math.Abs(corner.Y-expected.Bottom)<=2,
-                "WPF content covers physical window ("+(corner.X-origin.X)+" x "+(corner.Y-origin.Y)+")");
-        }
-        Hide();
+        VerifyWholeWindowDpi("expanded-offscreen");
+        Checks.Check(!IsVisible && hwnd==IntPtr.Zero && !ShowActivated,"offline suite never shows or positions a window");
         listUntil=0;
         options.ShowSessions=false;
         hover=true;
@@ -777,8 +755,8 @@ partial class Pulse {
         hover=false;
         options.CollapseSeconds=6;
         state.Next(Checks.Frame(true),33,options);
-        Checks.Check(Present(33,false) && ui.ended && ui.expanded && Present(37,false) &&
-            ui.ended && !ui.expanded && !Present(39,false),"default end expands, contracts then hides");
+        Checks.Check(Present(33,false) && ui.ended && !ui.expanded && Present(37,false) &&
+            ui.ended && !ui.expanded && !Present(39,false),"end stays compact then hides");
         options.CollapseSeconds=10;
         state.Next(Checks.Frame(true,Demo(1)),40,options);
         Checks.Check(Present(49,false) && ui.expanded && Present(50,false) && !ui.expanded,
@@ -787,6 +765,8 @@ partial class Pulse {
         state=new MonitorState();
         state.Next(Checks.Frame(true,jobs),51,options);
         state.Next(Checks.Frame(true,jobs.Take(6).ToArray()),52,options);
+        Checks.Check(Present(52,false) && !ui.expanded && ui.removed==1,"one completion cannot expand the remaining sessions");
+        hover=true;
         Checks.Check(Present(52,false) && !ui.ended && ui.VisibleRowCount==6 && ui.OverflowCount==1 && ui.active==6 && ui.removed==1 &&
             ui.others.Last().Ended && ui.others.Last().Number==1,"ended session follows all remaining sessions");
         state=new MonitorState();
@@ -957,61 +937,6 @@ partial class Pulse {
             Checks.Check(AutoIdentity.IsUnpaired(dir,"p111111111111") && AutoIdentity.LoadOrCreate(dir,"p111111111111",true)==null,
                 "unpair persists and never auto-resurrects");
         }finally{try{Directory.Delete(dir,true);}catch{}}
-    }
-    // Opt-in interactive desktop probe. No input injection, host session or real requests.
-    void ProbeHitTesting(string mode){
-        if(Environment.GetEnvironmentVariable("PULSE_HIT_TEST")!="1")return;
-        var d=Desktop.Target("primary");
-        var rect=Desktop.Layout(d,ui.CardWidth,ui.CardHeight,1,"center",false,false);
-        rect.Y=d.work.Top+(d.work.Height-rect.Height)/2;
-        var pad=new Window{WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,
-            ShowActivated=false,ShowInTaskbar=false,Topmost=true,Background=Brushes.SlateGray};
-        var under=new System.Windows.Interop.WindowInteropHelper(pad).EnsureHandle();
-        try{
-            Desktop.Place(under,Drawing.Rectangle.Inflate(rect,12,12));
-            pad.Show();
-            Desktop.Place(hwnd,rect);
-            Show();
-            Desktop.Place(hwnd,rect);
-            UpdateLayout();
-            Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate{}));
-            System.Threading.Thread.Sleep(90);
-            var center=new Drawing.Point(rect.Left+rect.Width/2,rect.Top+rect.Height/2);
-            var hit=WindowFromPoint(center);
-            Checks.Check(Desktop.Actual(hwnd)==rect && hit==(ui.expanded?hwnd:under),
-                mode+" native center at "+d.dpi+" DPI "+rect.Size+" hit="+hit+" pulse="+hwnd+" pad="+under);
-            Checks.Check(WindowFromPoint(rect.Location)==under,mode+" transparent corner hits pad");
-            if(mode=="waiting"){
-                var r=ui.WaitActionRect(0);
-                ui.hoverPoint=new Point(r.Left+r.Width/2,r.Top+r.Height/2);
-                UpdateWaitTip();
-                Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate{}));
-                var target=ui.PointToScreen(ui.hoverPoint.Value);
-                Checks.Check(waitTip.IsOpen,"wait tooltip opened");
-                Checks.Check(!waitTip.IsHitTestVisible,"passive tooltip");
-                Checks.Check(WindowFromPoint(new Drawing.Point((int)target.X,(int)target.Y))==hwnd,
-                    "wait tooltip does not block button "+target+" "+rect);
-                ui.hoverPoint=null;
-                UpdateWaitTip();
-                Checks.Check(!waitTip.IsOpen,"wait tooltip closes on leave");
-            }
-            if(approvalOpen){
-                int buttons=0;
-                Action<DependencyObject> visit=null;
-                visit=node=>{
-                    var b=node as System.Windows.Controls.Border;
-                    if(b!=null && b.Tag is string && ((string)b.Tag).EndsWith(":tok1")){
-                        var pt=b.PointToScreen(new Point(b.ActualWidth/2,b.ActualHeight/2));
-                        Checks.Check(WindowFromPoint(new Drawing.Point((int)pt.X,(int)pt.Y))==hwnd,
-                            "approval button blocks pass-through "+b.Tag);
-                        buttons++;
-                    }
-                    for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)visit(VisualTreeHelper.GetChild(node,i));
-                };
-                visit(approvalHost);
-                Checks.Check(buttons==2,"both decision buttons tested");
-            }
-        }finally{Hide();pad.Close();}
     }
     static void CheckSetupPanel(){
         var guide=new SetupPanel();
@@ -1311,11 +1236,6 @@ partial class Pulse {
             "single running session hides footer, redundant group header, and zero-approval orange badge");
         VerifyWholeWindowDpi("single-running");
         var bmpSingleRun=CaptureWholeWindow(1.25);
-        ProbeHitTesting("single");
-        ui.job.waitingForUser=true;ui.job.waitingKind="permission";
-        ui.InvalidateVisual();
-        ProbeHitTesting("waiting");
-        ui.job.waitingForUser=false;ui.job.waitingKind=null;
         var firstKey=ui.RowIdentity(0);
         Checks.Check(SelectSessionRow(firstKey,new Point(60,22)) && Present(60,false) && ui.expanded &&
             ui.selectedIndex==0 && !explicitPinned && !mousePassThrough,"single click selects without pinning or dismissal");
@@ -1329,18 +1249,7 @@ partial class Pulse {
             "zero-item approval shows brief clean text without dev jargon");
         VerifyWholeWindowDpi("zero-approval");
         var bmpEmptyApproval=CaptureWholeWindow(1.25);
-        // Also verify real positioned HWND at system DPI (125% = 120 DPI) with approval open!
-        Show();
-        var disp=Desktop.Target("primary");
-        Position(disp);
-        Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate{}));
-        Position(disp);
-        UpdateLayout();
-        var realAppTL=approvalHost.TranslatePoint(new Point(0,0),ui);
-        var realAppBR=approvalHost.TranslatePoint(new Point(approvalHost.ActualWidth,approvalHost.ActualHeight),ui);
-        Checks.Check(realAppTL.X>=15 && realAppBR.X<=ui.ActualWidth-15 && Math.Abs(root.ActualWidth-ui.CardWidth)<=0.5,
-            "real HWND at "+disp.dpi+" DPI keeps approval drawer strictly inside black shell");
-        Hide();
+        Checks.Check(!IsVisible && hwnd==IntPtr.Zero,"approval preview stays offscreen");
         CloseApproval(true);
         // Velocity-aware hover (fast swipe ignored, 180ms low-speed direct expand, 400ms leave grace, re-enter cancels)
         hover=false;openerMode=OpenerMode.None;ui.expanded=false;
@@ -1362,10 +1271,8 @@ partial class Pulse {
         Checks.Check(hover && !explicitPinned,"ordinary hover stays open during grace without pinning");
         StepHover(70.91,away,70910,winRect);
         Checks.Check(Present(70.91,false) && !ui.expanded && mousePassThrough,"400ms outside restores pass-through");
-        ProbeHitTesting("collapsed");
         ui.appearance.Mode=PulseMode.Minimal;
         Checks.Check(Present(70.91,false) && ui.MinimalBar && mousePassThrough,"minimal stays transparent with original hover area");
-        ProbeHitTesting("minimal");
         ui.appearance.Mode=PulseMode.Classic;
         TogglePin();
         Present(70.92,false);
@@ -1480,7 +1387,6 @@ partial class Pulse {
             drawerText.Contains(new string('x',240)),
             "single-card approval shows safety reminder, current request details only, and remaining count");
         VerifyWholeWindowDpi("single-card-approval");
-        ProbeHitTesting("approval");
         Checks.Check(!SelectSessionRow(firstKey,new Point(60,22)) && approvalOpen,"approval cannot select underlying row");
         StepHover(75.1,away,75100,winRect,true,true);
         HandleKey(System.Windows.Input.Key.Escape);
@@ -1497,22 +1403,30 @@ partial class Pulse {
         // Mismatched id rejected.
         Checks.Check(!CompleteApproval(link,"tok1","wrong-id","allow_once",approvalArmedAt+500),
             "mismatched request id rejected");
-        // Real decision enters settle beat, clears details, then advances to card #2!
+        // A click must not reveal stale progress before an independent next request is actionable.
+        ui.appearance.Mode=PulseMode.Minimal;
+        state.expandUntil=100;
+        pointerInside=hover=true;
         var snapshotTexts=liveDetailTexts.ToArray();
         Checks.Check(CompleteApproval(link,"tok1","req-alpha-001","allow_once",approvalArmedAt+500) &&
-            settleDecision=="allow_once" && snapshotTexts.All(tb=>tb.Text==""),
-            "capsule decision enters feedback beat and immediately clears card details");
+            !approvalOpen && snapshotTexts.All(tb=>tb.Text=="") && Present(75.2,false) && ui.MinimalBar && mousePassThrough,
+            "decision goes directly to minimal band without stale progress or a feedback window");
         Checks.Check(!link.Choose("tok1","allow_once") && !link.Choose("tok2","deny"),
             "one-shot decision blocks replay and concurrent overwrite");
-        // Host sync 1 + sync 2 acks tok1, leaving tok2 -> AdvanceSettle switches to tok2!
+        StepHover(75.3,inside,75300,winRect);
+        StepHover(75.7,inside,75700,winRect);
+        CheckAutoOpenApprovals();
+        Checks.Check(Present(75.7,false) && ui.MinimalBar && !hover && !approvalOpen && requireLeaveBeforeHover,
+            "stationary pointer and awaiting acknowledgement cannot reopen details");
+        // Host sync 1 + sync 2 acknowledge tok1, leaving tok2.
         BridgeSync(link,secret,cards,0);
         BridgeSync(link,secret,new object[]{
             new {id="req-beta-002",title="构建检查",tool="Bash",command="npm run build --verbose",paths=new string[0],expires=PulseBridge.UtcNowMs+180000,token="tok2"}
         },0,new {token="tok1",ok=true});
         Checks.Check(link.Status=="Kettu 已接收决定" && link.PendingCount==1,"host ack updates status and keeps remaining card");
-        AdvanceSettleIfDue(settleUntil+0.1);
+        CheckAutoOpenApprovals();
         Present(76,false);
-        Checks.Check(approvalOpen && CollectText(approvalHost).Contains("req-beta-002"),"settle beat advances to next pending approval card");
+        Checks.Check(approvalOpen && CollectText(approvalHost).Contains("req-beta-002"),"next actionable approval opens despite the stationary pointer guard");
         var viewedTexts=liveDetailTexts.ToArray();
         // Sync empty cards (expired/removed) while panel is open -> clears details and shows expired notice.
         BridgeSync(link,secret,new object[0],0);
@@ -1523,7 +1437,34 @@ partial class Pulse {
             "expiry clears details and shows expired notice with open Kettu action");
         VerifyWholeWindowDpi("expired-approval");
         var bmpExpired=CaptureWholeWindow(1.25);
-        // Compact preview (clean running pill, 34px tall)
+        CloseApproval(false);
+        var lastCard=new object[]{new {id="last-request",title="最后一条",tool="Shell",command="echo synthetic",
+            paths=new string[0],expires=PulseBridge.UtcNowMs+180000,token="last-token"}};
+        BridgeSync(link,secret,lastCard,0);
+        state=new MonitorState();
+        state.Next(Checks.Frame(true,Demo(1)),78,options);
+        CheckAutoOpenApprovals();
+        Checks.Check(Present(78,false) && ui.approvalOpen && ui.approvalCount==1,"new final card after expiry");
+        pointerInside=true;hover=true;
+        Checks.Check(CompleteApproval(link,"last-token","last-request","deny",approvalArmedAt+500) &&
+            Present(78.01,false) && ui.MinimalBar && !ui.expanded && state.expandUntil==0 &&
+            approvalHost.Visibility==Visibility.Collapsed && ui.approvalCount==0,"last decision suppresses stale waiting expansion on the same frame");
+        BridgeSync(link,secret,lastCard,0);
+        BridgeSync(link,secret,new object[0],0,new {token="last-token",ok=true});
+        CheckAutoOpenApprovals();
+        StepHover(78.6,inside,78600,winRect);
+        state.Next(Checks.Frame(true),78.7,options);
+        EnqueueToast("last-end","sample","done","已结束","",78.7);
+        Checks.Check(Present(78.7,false) && ui.MinimalBar && !ui.expanded && !approvalOpen &&
+            requireLeaveBeforeHover,"approval ack plus end notice cannot reopen below a stationary cursor");
+        StepHover(78.8,away,78800,winRect);
+        StepHover(78.9,inside,78900,winRect);
+        StepHover(79.2,inside,79200,winRect);
+        Checks.Check(Present(79.2,false) && ui.IsGrown,"deliberate re-entry shows notification details");
+        activeToast=null;toastQueue.Clear();
+        StepHover(79.3,away,79300,winRect);
+        ui.appearance.Mode=PulseMode.Classic;
+        // Compact preview
         state=new MonitorState();
         var compactJob=Demo(0);compactJob.sessionId="compact-1";compactJob.agentId="claude";compactJob.model="claude-sonnet-4";compactJob.plan=new Plan{done=3,total=5};
         state.Next(Checks.Frame(true,compactJob),80,options);
@@ -1532,6 +1473,24 @@ partial class Pulse {
         Checks.Check(!ui.expanded && ui.CardHeight<=36,"compact pill renders single compact bar");
         VerifyWholeWindowDpi("compact-pill");
         var bmpCompact=CaptureWholeWindow(1.25);
+        foreach(PulseMode mode in Enum.GetValues(typeof(PulseMode))){
+            ui.appearance.Mode=mode;
+            state=new MonitorState();
+            state.Next(Checks.Frame(true,Demo(0)),81,options);
+            state.Next(Checks.Frame(true),82,options);
+            EnqueueToast("finished","sample","done","已结束","",82);
+            Checks.Check(Present(82,false) && !ui.expanded && !ui.IsGrown && mousePassThrough &&
+                ui.MinimalBar==(mode==PulseMode.Minimal),mode+" completion first frame stays compact");
+            TickToasts(82.1,100);
+            Checks.Check(Present(82.1,false) && !ui.expanded && !ui.IsGrown,mode+" completion next frame stays compact");
+            activeToast=null;
+            hover=true;
+            Checks.Check(Present(82.3,false) && ui.expanded,mode+" intentional hover still works");
+            hover=false;explicitPinned=true;
+            Checks.Check(Present(82.4,false) && ui.expanded && ui.explicitPinned,mode+" explicit pin retained");
+            CollapseToCompact(82.5,true);
+            ui.expanded=false;
+        }
         // Composite real whole-window (Viewbox+root+ui+approvalHost @ 125% DPI) multi-state showcase (v3-wpf-states.png)
         var labelBrush=new SolidColorBrush(Color.FromRgb(148,163,184));
         var labelFace=new Typeface(new FontFamily("Microsoft YaHei UI, Segoe UI"),FontStyles.Normal,FontWeights.Medium,FontStretches.Normal);

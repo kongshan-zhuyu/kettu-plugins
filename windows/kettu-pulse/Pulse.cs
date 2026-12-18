@@ -25,12 +25,11 @@ public class Job {
     // Assigned locally, never trusted from the snapshot.
     internal int Number, Requests;
     internal long? observedWaitingAt;
-    internal double endUntil, endExpandedUntil;
+    internal double endUntil;
     internal bool Ended {get{return endUntil>0;}}
     internal Job EndNotice(double t,int seconds){
         var copy=(Job)MemberwiseClone();
         copy.endUntil=t+seconds;
-        copy.endExpandedUntil=copy.endUntil-Math.Min(2,seconds/3.0);
         return copy;
     }
     public string sessionId {get;set;} public string agentId {get;set;} public string hostId {get;set;}
@@ -222,7 +221,7 @@ partial class Capsule : FrameworkElement {
     public long now;
 
     internal const int Header=38, ApprovalHeader=42, Section=20, RowTwoLine=48, RowOneLine=30, MoreRowHeight=30, GrownHeight=80, CompactHeight=32, SingleCardHeight=76, MaxRows=6;
-    public bool IsGrown {get{return !expanded && !approvalOpen && activeToast!=null && (appearance.Mode!=PulseMode.Minimal || revealToast);}}
+    public bool IsGrown {get{return !expanded && !approvalOpen && activeToast!=null && (revealToast || (appearance.Mode!=PulseMode.Minimal && activeToast.Kind!="done" && activeToast.Kind!="ended"));}}
     public int TotalRows {get{return job==null || job.status=="idle"?0:1+others.Length;}}
     public int VisibleRowCount {get{return Math.Min(MaxRows,TotalRows);}}
     public int OverflowCount {get{return Math.Max(0,TotalRows-MaxRows);}}
@@ -493,6 +492,12 @@ partial class Capsule : FrameworkElement {
             Text(dc,label,34,cy,12,"F2F2F7",w-74,true);
             Box(dc,w-34,cy-3,6,6,3,"FA6E28");
             Text(dc,approvalCount.ToString(),w-23,cy,11.5,"FB8A55",18,true,true);
+            return;
+        }
+        if(activeToast!=null && !job.Waiting && (activeToast.Kind=="done" || activeToast.Kind=="ended")){
+            bool success=activeToast.Kind=="done";
+            Text(dc,success?"本轮完成":"本轮已结束",34,cy,12,"F2F2F7",w-64,true);
+            Box(dc,w-23,cy-3,6,6,3,success?"6FBF8F":"909AAE");
             return;
         }
         if(!ended && (long)active+waiting>1){
