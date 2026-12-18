@@ -2,11 +2,11 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-pulse",
   "displayName": "Kettu Pulse",
-  "version": "1.1.3",
+  "version": "1.2.0",
   "description": "Monitor Kettu sessions from a Dynamic Island on Windows. Track task progress, view active sessions, and receive approval and completion alerts. Requires the Kettu Pulse desktop companion.",
   "author": { "name": "kongshan-zhuyu" },
   "license": "MIT",
-  "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.1.3",
+  "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.2.0",
   "repository": "https://github.com/kongshan-zhuyu/kettu-plugins",
   "extensions": {
     "sh.kettu": {
@@ -27,7 +27,7 @@
       "locales": {
         "zh-CN": {
           "title": "Kettu Pulse",
-          "description": "在 Windows 桌面通过灵动岛实时查看 AI 会话进度、任务状态和审批提醒，支持多会话展示与个性化外观。"
+          "description": "在 Windows 桌面通过灵动岛实时查看 AI 会话进度、任务状态和审批提醒，需另装 Windows 程序。可选本机连接，支持脱敏回复预览与命令审批。"
         },
         "en": {
           "title": "Kettu Pulse",
@@ -35,7 +35,15 @@
           "about": "Monitor Kettu sessions from a Dynamic Island on Windows. Track task progress, view active sessions, and receive approval and completion alerts. Requires the Kettu Pulse desktop companion."
         }
       },
+      "api": 1,
+      "script": "./main.js",
+      "permissions": ["sessions.summary", "sessions.content", "network.custom", "requests.answer"],
+      "events": ["session.started", "session.needsUser", "session.toolFinished", "session.turnEnded"],
+      "channels": [{ "id": "pulse", "title": "Windows Pulse · 本机命令审批" }],
       "settings": [
+        { "key": "endpoint", "type": "url", "title": "本机连接地址（从 Pulse 托盘复制，自动认证无需密钥）" },
+        { "key": "pairKey", "type": "secret", "title": "旧版手动配对密钥（可选，自动认证请留空）" },
+        { "key": "preview", "type": "boolean", "title": "展开时预览脱敏回复（需开启标题，仍可能含隐私）", "default": false },
         {
           "key": "style",
           "type": "select",

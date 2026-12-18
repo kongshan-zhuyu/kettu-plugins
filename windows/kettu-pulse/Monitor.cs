@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
@@ -19,9 +20,13 @@ using Drawing = System.Drawing;
 // titles in memory and discard them on collapse, failure or a change of source.
 sealed class SessionTitles {
     internal static readonly string IndexPath=Path.Combine(Path.GetDirectoryName(MonitorState.PathName),"sessions.json");
+    static readonly string BotsRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"Kettu","bots");
+    static readonly Regex BotWorkspace=new Regex(@"\A"+Regex.Escape(BotsRoot)+
+        @"\\(bot-[a-z0-9_-]+)\\workspace\\?\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     internal static readonly string Preference=Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KettuPulse","show-titles.txt");
     readonly Dictionary<string,string> names=new Dictionary<string,string>(StringComparer.Ordinal);
+    readonly Dictionary<string,string> botIds=new Dictionary<string,string>(StringComparer.Ordinal);
     HashSet<string> requested=new HashSet<string>();
     long stamp=-1;
     double nextCheck;
@@ -35,19 +40,52 @@ sealed class SessionTitles {
         File.WriteAllText(path,enabled?"on":"off");
     }
     internal void Clear(){
-        names.Clear();requested.Clear();stamp=-1;nextCheck=0;
+        names.Clear();botIds.Clear();requested.Clear();stamp=-1;nextCheck=0;
     }
     internal string Get(Job j){
         string title;
         return j.hostId=="local" && !String.IsNullOrEmpty(j.sessionId) &&
             names.TryGetValue(j.sessionId,out title)?title:null;
     }
-    static string Clean(string text){
+    internal static string Clean(string text){
         if(String.IsNullOrWhiteSpace(text) || text.Length>1024)return null;
-        var clean=System.Text.RegularExpressions.Regex.Replace(text,@"[\s\p{Cc}\p{Cf}]+"," ").Trim();
-        if(clean.Length==0 || System.Text.RegularExpressions.Regex.IsMatch(clean,
+        var clean=Regex.Replace(text,@"[\s\p{Cc}\p{Cf}]+"," ").Trim();
+        if(clean.Length==0 || Regex.IsMatch(clean,
             @"(?i)https?://|[a-z]:[\\/]|\\\\|[\w.+-]+@[\w.-]+\.|(?:sk-|ghp_|github_pat_)[a-z0-9_-]{8,}|(?:token|secret|password|api[_-]?key)\s*[:=]|bearer\s+"))return null;
         return clean;
+    }
+    static string ReadBotName(string botId){
+        const int limit=256*1024;
+        if(botId.Length>64)return null;
+        try{
+            string directory=Path.Combine(BotsRoot,botId);
+            string file=Path.Combine(directory,"bot.json");
+            if((File.GetAttributes(BotsRoot)&FileAttributes.ReparsePoint)!=0 ||
+                (File.GetAttributes(directory)&FileAttributes.ReparsePoint)!=0 ||
+                (File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)return null;
+            using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
+                if(stream.Length>limit)return null;
+                using(var reader=new StreamReader(stream,new System.Text.UTF8Encoding(false,true))){
+                    var json=new JavaScriptSerializer{MaxJsonLength=limit,RecursionLimit=32};
+                    var bot=json.DeserializeObject(reader.ReadToEnd()) as Dictionary<string,object>;
+                    object id,name;
+                    if(bot==null || !bot.TryGetValue("id",out id) ||
+                        !String.Equals(id as string,botId,StringComparison.OrdinalIgnoreCase) ||
+                        !bot.TryGetValue("name",out name))return null;
+                    return Clean(name as string);
+                }
+            }
+        }catch(Exception e){
+            if(e is OutOfMemoryException)throw;
+            return null;
+        }
+    }
+    // A rename can change bot.json without touching sessions.json.
+    void RefreshBotNames(){
+        foreach(var group in botIds.GroupBy(pair=>pair.Value,StringComparer.OrdinalIgnoreCase)){
+            string name=ReadBotName(group.Key)??"Bot 对话";
+            foreach(var pair in group)names[pair.Key]=name;
+        }
     }
     internal void Update(string file,double t,Job main,Job[] others){
         if(t<nextCheck && requested.Count>0 && requested.SetEquals(LocalIds(main,others)))return;
@@ -56,8 +94,8 @@ sealed class SessionTitles {
         nextCheck=t+1;
         try{
             long changed=File.GetLastWriteTimeUtc(file).Ticks;
-            if(stamp==changed && requested.SetEquals(ids))return;
-            names.Clear();requested=ids;stamp=-1;
+            if(stamp==changed && requested.SetEquals(ids)){RefreshBotNames();return;}
+            names.Clear();botIds.Clear();requested=ids;stamp=-1;
             const int limit=4*1024*1024;
             using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
                 if(stream.Length>limit)return;
@@ -73,7 +111,12 @@ sealed class SessionTitles {
                         object key,value;
                         if(row==null || !row.TryGetValue("id",out key) || !ids.Contains(key as string))continue;
                         string id=(string)key;
-                        if(!seen.Add(id)){names.Remove(id);continue;}
+                        if(!seen.Add(id)){names.Remove(id);botIds.Remove(id);continue;}
+                        // Bot sessions reuse their workspace and can retain an earlier topic.
+                        if(row.TryGetValue("projectPath",out value) && value is string){
+                            var match=BotWorkspace.Match(((string)value).Replace('/',Path.DirectorySeparatorChar));
+                            if(match.Success){botIds.Add(id,match.Groups[1].Value);continue;}
+                        }
                         if(row.TryGetValue("title",out value)){
                             var title=Clean(value as string);
                             if(title!=null)names.Add(id,title);
@@ -82,9 +125,10 @@ sealed class SessionTitles {
                     stamp=changed;
                 }
             }
+            RefreshBotNames();
         }catch(Exception e){
             if(e is OutOfMemoryException)throw;
-            names.Clear();stamp=-1;
+            names.Clear();botIds.Clear();stamp=-1;
         }
     }
     static IEnumerable<string> LocalIds(Job main,Job[] others){
@@ -115,6 +159,20 @@ class MonitorState {
             object online;
             if(!CounterTypes(host) || !host.TryGetValue("online",out online) || !(online is bool))return null;
         }
+        // Optional data must not fabricate a timestamp or a zero-step plan through coercion.
+        object sessions;
+        if(root.TryGetValue("activeSessions",out sessions) && sessions is object[]){
+            foreach(var item in (object[])sessions){
+                var row=item as Dictionary<string,object>;
+                object value;
+                if(row==null)continue;
+                if(row.TryGetValue("startedAt",out value) && !(value is long || value is int))row.Remove("startedAt");
+                if(!row.TryGetValue("plan",out value))continue;
+                var plan=value as Dictionary<string,object>;
+                if(plan==null || !plan.TryGetValue("done",out value) || !(value is int) ||
+                    !plan.TryGetValue("total",out value) || !(value is int))row.Remove("plan");
+            }
+        }
         var snap=json.ConvertToType<Snapshot>(root);
         return snap!=null && snap.Valid?snap:null;
     }
@@ -130,64 +188,83 @@ class MonitorState {
     public Snapshot current;
     public Job[] jobs=new Job[0];
     // Workflow requests can contribute to summary.waiting without a session row.
-    public int Waiting {get{return current==null?0:Math.Max(current.summary.waiting,jobs.Count(x=>x.Waiting));}}
-    static readonly Job pending=new Job{status="waiting",hostId="",waitingKind="summary"};
-    Job[] gone=new Job[0];
+    public int Waiting {get{return current==null?0:current.summary.waiting;}}
+    public int Running {get;private set;}
+    Job[] rows=new Job[0];
+    internal Job[] gone=new Job[0];
     public int Finished {get{return gone.Length;}}
-    public double until, expandUntil;
+    public double expandUntil;
     public void Apply(Options o){
         if(!o.NotifyWaiting)expandUntil=0;
-        if(!o.NotifyEnd){until=0;gone=new Job[0];}
+        if(!o.NotifyEnd && Finished>0)gone=new Job[0];
+    }
+    // The first row is already shown by the capsule. Only-alerts can hide all active rows.
+    internal Job[] OtherRows(bool ended){
+        return ended?gone.Skip(1).ToArray():rows.Skip(1).Concat(gone).ToArray();
     }
 
     // True means one audible alert for this transition, never replay a saved snapshot at startup.
     public bool Next(Snapshot s,double t,Options o){
         if(s==null || !s.Valid)return false;
         Apply(o);
-        // The host sorts by recent activity. Preserve reading order within each priority.
-        var order=jobs.Select((x,i)=>new {x.Key,i}).ToDictionary(p=>p.Key,p=>p.i);
-        var active=s.activeSessions.Where(s.Online).OrderByDescending(x=>x.Waiting)
-            .ThenBy(x=>order.ContainsKey(x.Key)?order[x.Key]:Int32.MaxValue).ToArray();
-        var keys=new HashSet<string>(active.Select(x=>x.Key));
+        long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var previous=jobs.ToDictionary(x=>x.Key);
-        // Keep numbers across priority changes and avoid reusing one on an end banner.
-        var used=new HashSet<int>(jobs.Concat(gone).Select(x=>x.Number));
-        int next=1;
-        foreach(var row in active){
+        foreach(var row in s.activeSessions){
+            // v1 can reuse the turn start when the request time is unavailable.
             Job old;
-            if(previous.TryGetValue(row.Key,out old))row.Number=old.Number;
-            else{
-                while(used.Contains(next))next++;
-                row.Number=next++;
+            if(row.status=="waiting" && row.Since(now).HasValue && previous.TryGetValue(row.Key,out old)
+                && old.startedAt==row.startedAt){
+                if(!old.Waiting)row.observedWaitingAt=now;
+                else if(old.waitingKind==row.waitingKind)row.observedWaitingAt=old.observedWaitingAt;
             }
         }
-        bool ask=o.NotifyWaiting && (s.summary.waiting>Waiting || active.Any(x=>x.Waiting &&
+        var order=jobs.Select((x,i)=>new {x.Key,i}).ToDictionary(p=>p.Key,p=>p.i);
+        var active=s.activeSessions.OrderByDescending(x=>x.Waiting)
+            .ThenBy(x=>x.Waiting?(x.Since(now)??Int64.MaxValue):0)
+            .ThenBy(x=>order.ContainsKey(x.Key)?order[x.Key]:Int32.MaxValue).ToArray();
+        var keys=new HashSet<string>(active.Select(x=>x.Key));
+        Func<Job,bool> missing=x=>s.Online(x) && !keys.Contains(x.Key);
+        gone=gone.Where(x=>x.endUntil>t && s.Online(x)).ToArray();
+        // Keep numbers across priority changes and avoid reusing one on an end banner.
+        var numbers=jobs.Concat(gone).ToDictionary(x=>x.Key,x=>x.Number);
+        var used=new HashSet<int>(numbers.Values);
+        gone=gone.Where(x=>!keys.Contains(x.Key)).ToArray();
+        int next=1;
+        foreach(var row in active){
+            if(numbers.TryGetValue(row.Key,out row.Number))continue;
+            while(used.Contains(next))next++;
+            row.Number=next++;
+        }
+        int waitingRows=active.Count(x=>x.Waiting);
+        int extra=s.summary.waiting-waitingRows;
+        // A fallback timestamp can change on each update without a new request.
+        bool ask=o.NotifyWaiting && (extra>Waiting-jobs.Count(x=>x.Waiting) || active.Any(x=>x.Waiting &&
             (!previous.ContainsKey(x.Key) || !previous[x.Key].Waiting || previous[x.Key].waitingKind!=x.waitingKind)));
         if(ask)expandUntil=t+o.CollapseSeconds;
-        if(s.summary.waiting==0 && !active.Any(x=>x.Waiting))expandUntil=0;
+        if(s.summary.waiting==0)expandUntil=0;
 
-        Func<Job,bool> missing=x=>s.Online(x) && !keys.Contains(x.Key);
-        gone=t<until ? gone.Where(missing).ToArray() : new Job[0];
-        var ended=o.NotifyEnd ? jobs.Where(missing).ToArray() : new Job[0];
-        if(ended.Length>0){
-            gone=ended;
-            until=t+o.CollapseSeconds;
-        }
-        if(gone.Length==0)until=0;
+        var ended=o.NotifyEnd ? jobs.Where(missing).Select(x=>x.EndNotice(t,o.CollapseSeconds)).ToArray() : new Job[0];
+        if(ended.Length>0)gone=ended.Concat(gone).ToArray();
         bool play=current!=null && o.Sound && (ask || ended.Length>0);
         current=s;
         jobs=active;
+        Running=active.Length-waitingRows;
+        rows=active;
+        if(extra>0){
+            var pending=new Job{status="waiting",hostId="",waitingKind="summary",Requests=extra};
+            rows=active.Take(waitingRows).Concat(new[]{pending}).Concat(active.Skip(waitingRows)).ToArray();
+        }
         return play;
     }
 
     public Job Pick(double t,bool onlyAlerts,Options o,out bool ended){
         ended=false;
         if(current==null || !current.hosts.Any(h=>h.online==true))return null;
-        if(o.NotifyWaiting && Waiting>0)return jobs.Length>0 && jobs[0].Waiting?jobs[0]:pending;
-        if(t<until && gone.Length>0){ended=true;return gone[0];}
+        Apply(o);
+        if(gone.Any(x=>x.endUntil<=t))gone=gone.Where(x=>x.endUntil>t).ToArray();
+        if(rows.Length>0 && (!onlyAlerts || (o.NotifyWaiting && Waiting>0)))return rows[0];
+        if(Finished>0){ended=true;return gone[0];}
         if(onlyAlerts)return null;
-        if(jobs.Length>0)return jobs[0];
-        if(Waiting>0)return pending;
         return o.HideIdle ? null : new Job{status="idle",hostId="local"};
     }
 }
@@ -300,14 +377,18 @@ static class Login {
 }
 
 partial class Pulse : Window {
+    internal enum OpenerMode { None, Hover, Click, Request }
+    internal const double HoverDwellSec=0.12, HoverLeaveGraceSec=0.40, MaxHoverSpeedPxMs=1.2;
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h,int cmd);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h,int index);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h,int index,int value);
+    readonly System.Windows.Controls.Grid root=new System.Windows.Controls.Grid();
     readonly Capsule ui=new Capsule();
     readonly ScaleTransform scale=new ScaleTransform();
+    readonly TranslateTransform shift=new TranslateTransform();
     readonly Forms.NotifyIcon tray=new Forms.NotifyIcon();
     readonly Forms.ContextMenuStrip menu=new Forms.ContextMenuStrip();
     MonitorState state=new MonitorState();
@@ -318,12 +399,17 @@ partial class Pulse : Window {
     PluginControl.Options options;
     readonly Stopwatch clock=Stopwatch.StartNew();
     readonly DispatcherTimer timer=new DispatcherTimer();
-    double nextRead, nextProcess, demoUntil, hoverUntil, listUntil, missingSince=-1;
+    double nextRead, nextProcess, demoUntil, hoverUntil, listUntil, missingSince=-1, lastTickTime;
+    double dwellSince=-1, lastCursorMs=-1, smoothedSpeed, inlineWhisperUntil;
+    Drawing.Point lastCursorPos;
     long stamp=-1;
-    bool alive, onlyAlerts, bottom;
+    bool alive, onlyAlerts, bottom, pointerInside, interactiveFocused;
     string position;
     IntPtr hwnd;
-    bool hover;
+    internal bool hover;
+    internal OpenerMode openerMode;
+    internal ToastNotice activeToast;
+    internal readonly List<ToastNotice> toastQueue=new List<ToastNotice>();
     static readonly Job[] Empty=new Job[0];
     static readonly int session=Process.GetCurrentProcess().SessionId;
     readonly Forms.ToolStripMenuItem info;
@@ -351,20 +437,46 @@ partial class Pulse : Window {
         titlePreference=preferencePath;
         Title="Kettu Pulse";ShowInTaskbar=false;WindowStyle=WindowStyle.None;
         AllowsTransparency=true;Background=Brushes.Transparent;Topmost=true;ShowActivated=false;Focusable=false;
-        ResizeMode=ResizeMode.NoResize;SizeToContent=SizeToContent.Manual;Width=238;Height=38;
-        Content=new System.Windows.Controls.Viewbox{Child=ui,Stretch=Stretch.Uniform};
-        ui.RenderTransform=scale;
+        UseLayoutRounding=true;SnapsToDevicePixels=true;
+        TextOptions.SetTextRenderingMode(this,TextRenderingMode.ClearType);
+        TextOptions.SetTextFormattingMode(this,TextFormattingMode.Ideal);
+        ResizeMode=ResizeMode.NoResize;SizeToContent=SizeToContent.Manual;Width=256;Height=34;
+        InitApprovalHost();
+        ui.HorizontalAlignment=HorizontalAlignment.Left;
+        ui.VerticalAlignment=VerticalAlignment.Top;
+        root.HorizontalAlignment=HorizontalAlignment.Left;
+        root.VerticalAlignment=VerticalAlignment.Top;
+        root.Width=256;
+        root.Height=34;
+        root.Children.Add(ui);
+        root.Children.Add(approvalHost);
+        Content=new System.Windows.Controls.Viewbox{Child=root,Stretch=Stretch.Uniform};
+        var xform=new TransformGroup();xform.Children.Add(scale);xform.Children.Add(shift);
+        root.RenderTransform=xform;
         SourceInitialized+=delegate{
             hwnd=new WindowInteropHelper(this).Handle;
             SetWindowLong(hwnd,-20,GetWindowLong(hwnd,-20)|0x08000000|0x80);
         };
         info=Item("Kettu Pulse",null);
         Item("打开 Kettu",OpenApp);
+        review=Item("查看命令审批（暂无待审批）",OpenApprovalFromMenu);
+        bridgeStatusItem=Item("连接状态：仅快照",null);
+        copyUrlItem=Item("复制本机连接地址（自动认证）",CopyEndpointUrl);
+        var pair=Item("生成旧版手动配对密钥…",Pair);
+        var unpair=Item("移除本机配对…",Unpair);
+        menu.Opening+=delegate{
+            copyUrlItem.Enabled=pair.Enabled=unpair.Enabled=options!=null;
+            review.Enabled=options!=null;
+            int pending=PendingApprovalCount();
+            review.Text=pending>0?"查看命令审批（"+pending+" 待处理）":"查看命令审批（暂无待审批）";
+            bridgeStatusItem.Text="连接状态："+ConnectionStatus();
+            copyUrlItem.Text=isUnpairedState?"启用自动认证并复制本机地址…":"复制本机连接地址（自动认证）";
+        };
         listItem=Item("展开当前会话",delegate{
             if(options==null)return;
             demoUntil=0;
             listUntil=Now+options.CollapseSeconds;
-            ui.page=0;
+            ui.selectedIndex=-1;
         });
         menu.Items.Add(new Forms.ToolStripSeparator());
         alertsItem=Item("仅在待处理或结束时显示",delegate{onlyAlerts=!onlyAlerts;});
@@ -390,16 +502,195 @@ partial class Pulse : Window {
         if(testPoll!=null)return;
         tray.Icon=IconForTray();tray.Text="Kettu Pulse";tray.ContextMenuStrip=menu;tray.Visible=true;
         tray.DoubleClick+=delegate{OpenApp();};
-        MouseEnter+=delegate{hover=true;};
-        MouseLeave+=delegate{hover=false;hoverUntil=Now+.25;};
-        MouseLeftButtonUp+=(sender,e)=>{
-            int direction=ui.PageDirection(e.GetPosition(ui));
-            if(direction==0)OpenApp();
-            else TurnPage(direction);
+        string downZone=null;
+        MouseMove+=(sender,e)=>{
+            var pt=e.GetPosition(ui);
+            ui.hoverPoint=pt;
+            bool clickable=!ui.expanded || ui.HitApprovalButton(pt) || ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt);
+            Cursor=clickable?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;
+            ui.InvalidateVisual();
         };
-        MouseWheel+=(sender,e)=>{if(ui.expanded && ui.Pages>1)TurnPage(e.Delta>0?-1:1);};
+        MouseLeave+=delegate{
+            ui.hoverPoint=null;
+            Cursor=System.Windows.Input.Cursors.Arrow;
+            ui.InvalidateVisual();
+        };
+        MouseLeftButtonDown+=(sender,e)=>{
+            if(e.Handled)return;
+            var pt=e.GetPosition(ui);
+            if(!ui.expanded && !approvalOpen)downZone="compact";
+            else if(ui.HitApprovalButton(pt))downZone="approval";
+            else if(ui.HitOpenKettu(pt))downZone="open";
+            else if(approvalOpen)downZone=null;
+            else if(ui.HitMoreRow(pt))downZone="more";
+            else if(ui.HitRowIndex(pt)>=0)downZone="row:"+ui.HitRowIndex(pt);
+            else downZone=null;
+        };
+        MouseLeftButtonUp+=(sender,e)=>{
+            string zone=downZone;
+            downZone=null;
+            if(e.Handled || zone==null)return;
+            var pt=e.GetPosition(ui);
+            if(zone=="compact" && !ui.expanded && !approvalOpen){
+                if(PendingApprovalCount()>0)OpenApproval(true);
+                else PinOpenByClick();
+                return;
+            }
+            if(zone=="approval" && ui.HitApprovalButton(pt)){ToggleApproval();return;}
+            if(zone=="open" && ui.HitOpenKettu(pt)){CloseApproval(false);OpenApp();return;}
+            if(approvalOpen)return;
+            if(zone=="more" && ui.HitMoreRow(pt)){CollapsePinned();OpenApp();return;}
+            if(zone.StartsWith("row:")){
+                int idx=ui.HitRowIndex(pt);
+                if(idx>=0 && zone=="row:"+idx){ui.selectedIndex=idx;OpenApp();}
+            }
+        };
+        PreviewKeyDown+=(sender,e)=>{if(HandleKey(e.Key))e.Handled=true;};
+        Deactivated+=delegate{
+            if(openerMode==OpenerMode.Click && !approvalOpen && !menu.Visible)CollapsePinned();
+        };
         MouseRightButtonUp+=delegate{menu.Show(Forms.Cursor.Position);};
         timer.Interval=TimeSpan.FromMilliseconds(50);timer.Tick+=delegate{Refresh();};timer.Start();Refresh();
+    }
+    internal void SetInteractiveFocus(bool enable){
+        if(interactiveFocused==enable)return;
+        interactiveFocused=enable;
+        Focusable=enable;
+        if(hwnd==IntPtr.Zero)return;
+        int ex=GetWindowLong(hwnd,-20);
+        if(enable)SetWindowLong(hwnd,-20,(ex & ~0x08000000)|0x80);
+        else SetWindowLong(hwnd,-20,ex|0x08000000|0x80);
+    }
+    internal void PinOpenByClick(){
+        if(options==null)return;
+        demoUntil=0;activeToast=null;toastQueue.Clear();
+        openerMode=OpenerMode.Click;
+        hover=false;hoverUntil=0;
+        ui.selectedIndex=-1;
+        SetInteractiveFocus(true);
+        if(tray.Visible){Refresh();try{Activate();Focus();}catch{}}
+    }
+    internal void CollapsePinned(){
+        openerMode=OpenerMode.None;
+        hover=false;hoverUntil=0;listUntil=0;
+        ui.selectedIndex=-1;
+        SetInteractiveFocus(false);
+        if(tray.Visible)Refresh();
+    }
+    internal bool HandleKey(System.Windows.Input.Key key){
+        if(approvalOpen){
+            // Keyboard must never approve or deny a permission request.
+            if(key==System.Windows.Input.Key.Enter || key==System.Windows.Input.Key.Space)return true;
+            if(key==System.Windows.Input.Key.Escape && PendingApprovalCount()==0){CloseApproval(false);return true;}
+            return false;
+        }
+        if(!ui.expanded)return false;
+        if(key==System.Windows.Input.Key.Escape){CollapsePinned();return true;}
+        int vis=ui.VisibleRowCount;
+        if(vis<=0)return false;
+        if(key==System.Windows.Input.Key.Down){
+            ui.selectedIndex=(ui.selectedIndex+1)%vis;
+            ui.InvalidateVisual();return true;
+        }
+        if(key==System.Windows.Input.Key.Up){
+            ui.selectedIndex=ui.selectedIndex<=0?vis-1:ui.selectedIndex-1;
+            ui.InvalidateVisual();return true;
+        }
+        if(key==System.Windows.Input.Key.Enter && ui.selectedIndex>=0){
+            OpenApp();return true;
+        }
+        return false;
+    }
+    internal void StepHover(double t,Drawing.Point cursor,double cursorMs,Drawing.Rectangle bounds){
+        if(bounds.Width<=0 || bounds.Height<=0)return;
+        var zone=ui.expanded || approvalOpen?Drawing.Rectangle.Inflate(bounds,6,6):bounds;
+        bool inside=zone.Contains(cursor);
+        if(lastCursorMs>=0){
+            double dt=Math.Max(1.0,cursorMs-lastCursorMs);
+            double dist=Math.Sqrt(Math.Pow(cursor.X-lastCursorPos.X,2)+Math.Pow(cursor.Y-lastCursorPos.Y,2));
+            smoothedSpeed=smoothedSpeed*0.55+(dist/dt)*0.45;
+        }else smoothedSpeed=0;
+        lastCursorPos=cursor;lastCursorMs=cursorMs;
+
+        if(inside){
+            pointerInside=true;
+            hoverUntil=0;
+            if(activeToast!=null)activeToast.Paused=true;
+            if(!ui.expanded && !approvalOpen && options!=null && options.HoverExpand && !ui.IsGrown){
+                if(smoothedSpeed>MaxHoverSpeedPxMs || dwellSince<0){
+                    dwellSince=t;
+                }else if(t-dwellSince>=HoverDwellSec){
+                    hover=true;openerMode=OpenerMode.Hover;dwellSince=-1;
+                }
+            }
+        }else{
+            bool wasInside=pointerInside;
+            pointerInside=false;
+            dwellSince=-1;
+            if(activeToast!=null)activeToast.Paused=false;
+            if(wasInside && hover && openerMode==OpenerMode.Hover && !approvalOpen){
+                hover=false;
+                hoverUntil=t+HoverLeaveGraceSec;
+            }
+            if(!hover && hoverUntil>0 && t>=hoverUntil){
+                hoverUntil=0;
+                if(openerMode==OpenerMode.Hover)openerMode=OpenerMode.None;
+            }
+        }
+    }
+    internal void EnqueueToast(string id,string sessionId,string kind,string title,string body,double t){
+        if(String.IsNullOrEmpty(kind))kind="done";
+        // When already expanded or approving, do not interrupt with a popup — show quiet inline whisper.
+        if(ui.expanded || approvalOpen){
+            ui.inlineWhisperKind=kind;
+            string prefix=kind=="error"?"出错":kind=="limit"?"额度预警":"完成";
+            ui.inlineWhisperText=String.IsNullOrEmpty(title)?prefix:prefix+" · "+title;
+            inlineWhisperUntil=t+3.5;
+            return;
+        }
+        var item=new ToastNotice{
+            Id=id??Guid.NewGuid().ToString("N"),
+            SessionId=sessionId??"",
+            Kind=kind,
+            Title=title??"",
+            Body=body??"",
+            Priority=ToastNotice.PriorityOf(kind),
+            DurationMs=ToastNotice.DurationOf(kind),
+            RemainingMs=ToastNotice.DurationOf(kind),
+            Paused=pointerInside
+        };
+        if(!String.IsNullOrEmpty(item.SessionId)){
+            if(activeToast!=null && activeToast.SessionId==item.SessionId){
+                activeToast=item;return;
+            }
+            toastQueue.RemoveAll(q=>q.SessionId==item.SessionId);
+        }
+        if(activeToast==null){activeToast=item;return;}
+        if(item.Priority>activeToast.Priority){
+            toastQueue.Add(activeToast);
+            toastQueue.Sort((a,b)=>b.Priority.CompareTo(a.Priority));
+            activeToast=item;
+        }else{
+            toastQueue.Add(item);
+            toastQueue.Sort((a,b)=>b.Priority.CompareTo(a.Priority));
+        }
+    }
+    internal void TickToasts(double t,double dtMs){
+        if(inlineWhisperUntil>0 && t>=inlineWhisperUntil){
+            inlineWhisperUntil=0;ui.inlineWhisperKind=ui.inlineWhisperText=null;
+        }
+        if(activeToast==null)return;
+        if(ui.expanded || approvalOpen){
+            activeToast=null;toastQueue.Clear();return;
+        }
+        if(activeToast.Paused)return;
+        activeToast.RemainingMs-=dtMs;
+        if(activeToast.RemainingMs<=0){
+            if(toastQueue.Count>0){
+                activeToast=toastQueue[0];toastQueue.RemoveAt(0);
+                activeToast.Paused=pointerInside;
+            }else activeToast=null;
+        }
     }
     static bool ConfirmSource(string message){
         return Forms.MessageBox.Show(message,"Kettu Pulse",Forms.MessageBoxButtons.YesNo,
@@ -448,6 +739,9 @@ partial class Pulse : Window {
     bool SetTitles(bool enable){
         // Clear the visible titles even if saving fails and a modal warning opens.
         titlesItem.Checked=false;
+        if(bridge!=null)bridge.Configure(false,false,false,false);
+        if(approvalOpen && approvalHadCards)ExpireApproval();
+        else if(approvalOpen)SyncApprovalPanel();
         ui.titles.Clear();ui.InvalidateVisual();
         try{
             SessionTitles.Save(titlePreference,enable);
@@ -461,14 +755,8 @@ partial class Pulse : Window {
         if(!control.Unbind())Forms.MessageBox.Show("解绑失败，请检查绑定文件权限。","Kettu Pulse");
         SyncPlugin(Now);
     }
-    void TurnPage(int direction){
-        if(options==null || ui.Pages<2)return;
-        ui.page=(ui.page+direction+ui.Pages)%ui.Pages;
-        if(!ui.ended && !ui.job.SummaryOnly)listUntil=Now+options.CollapseSeconds;
-        ui.InvalidateVisual();
-    }
     public void Cleanup(){
-        timer.Stop();tray.Visible=false;var icon=tray.Icon;tray.Dispose();if(icon!=null)icon.Dispose();menu.Dispose();
+        Disconnect();timer.Stop();tray.Visible=false;var icon=tray.Icon;tray.Dispose();if(icon!=null)icon.Dispose();menu.Dispose();
     }
     double Now{get{return clock.Elapsed.TotalSeconds;}}
     static bool FindApp(out IntPtr window, out string path){
@@ -538,7 +826,7 @@ partial class Pulse : Window {
             stamp=now;missingSince=-1;
             if(sound && !(options.HideFullscreen && Desktop.Target(options.Monitor).fullscreen))
                 System.Media.SystemSounds.Asterisk.Play();
-            info.Text=String.Format("Kettu   ·   {0} 运行   {1} 待处理   {2} 未读",s.summary.running,s.summary.waiting,s.summary.unread);
+            info.Text=String.Format("Kettu   ·   {0} 运行   {1} 待处理   {2} 未读",state.Running,state.Waiting,s.summary.unread);
         }catch(Exception e){
             if(e is OutOfMemoryException)throw;
             if(missingSince<0)missingSince=t;
@@ -560,16 +848,21 @@ partial class Pulse : Window {
     }
     void ResetMonitor(){
         if(IsVisible)Hide();
+        CloseApproval(false);
+        SetInteractiveFocus(false);
         state=new MonitorState();
         ui.titles.Clear();
-        ui.job=null;
+        ui.job=ui.recent=null;
         ui.others=Empty;
-        ui.page=0;
-        ui.active=ui.waiting=ui.unread=ui.removed=0;
-        ui.demo=ui.ended=ui.expanded=hover=false;
+        ui.page=0;ui.selectedIndex=-1;
+        ui.active=ui.waiting=ui.unread=ui.removed=ui.approvalCount=ui.toastQueued=0;
+        ui.demo=ui.expanded=ui.approvalOpen=ui.bridgeLive=ui.clickPinned=hover=pointerInside=false;
+        ui.bridgeStatus=ui.inlineWhisperKind=ui.inlineWhisperText=null;
+        ui.activeToast=activeToast=null;toastQueue.Clear();
+        openerMode=OpenerMode.None;
         ui.InvalidateVisual();
-        alive=false;stamp=-1;missingSince=-1;
-        demoUntil=hoverUntil=listUntil=nextProcess=0;
+        alive=false;stamp=-1;missingSince=-1;dwellSince=-1;lastCursorMs=-1;smoothedSpeed=0;
+        demoUntil=hoverUntil=listUntil=nextProcess=inlineWhisperUntil=0;
         position="center";
     }
     void SyncPlugin(double t){
@@ -577,6 +870,7 @@ partial class Pulse : Window {
         bool enabled=current!=null;
         alertsItem.Enabled=bottomItem.Enabled=positionItem.Enabled=demoItem.Enabled=listItem.Enabled=enabled;
         if(!enabled){
+            Disconnect();
             if(options!=null)ResetMonitor();
             options=null;
             alertsItem.Checked=bottomItem.Checked=onlyAlerts=bottom=false;
@@ -597,46 +891,65 @@ partial class Pulse : Window {
         options=current;
         state.Apply(options);
         pollSnapshot(t);
+        if(tray.Visible)UpdateBridge();
         listItem.Enabled=CanExpand;
         if(!listItem.Enabled)listUntil=0;
     }
-    bool CanExpand {get{return state.jobs.Length>0 || (options.NotifyWaiting && state.Waiting>0);}}
+    bool CanExpand {get{return state.jobs.Length>0 || state.Waiting>0 || state.Finished>0;}}
     // The same presentation logic is driven by the offline suite with synthetic data.
     bool Present(double t,bool fullscreen){
-        if(options==null || (options.HideFullscreen && fullscreen)){ui.titles.Clear();return false;}
+        if(options==null || (options.HideFullscreen && fullscreen)){if(approvalOpen)CloseApproval(false);SetInteractiveFocus(false);ui.titles.Clear();return false;}
+        AdvanceSettleIfDue(t);
         bool manual=t<listUntil && CanExpand;
         bool ended;
-        Job job=state.Pick(t,onlyAlerts,options,out ended);
-        // Explicit expansion can reveal a hidden session but must keep pending requests first.
-        if(manual && (job==null || ended) && state.jobs.Length>0){job=state.jobs[0];ended=false;}
-        bool demo=t<demoUntil && state.Waiting==0;
+        Job job=state.Pick(t,onlyAlerts && !manual,options,out ended);
+        if(state.Waiting>0)demoUntil=0;
+        bool demo=t<demoUntil;
         if(demo){
+            if(approvalOpen)CloseApproval(false);
             int stage=demoUntil-t>6?0:demoUntil-t>3?1:2;
             job=Demo(stage);ended=stage==2;
+            job.Number=1;
+            if(ended)job=job.EndNotice(t,3);
         }
-        if(job==null){ui.titles.Clear();return false;}
-        // Keep the 1.0 default of four expanded seconds and two compact seconds for an end.
-        bool expand=demo || manual || (options.HoverExpand && (hover || t<hoverUntil))
-            || (ended ? t<state.until-Math.Min(2,options.CollapseSeconds/3.0) :
-                job.Waiting && t<state.expandUntil);
-        if(!expand || ui.job==null || ui.job.Key!=job.Key || ui.ended!=ended)ui.page=0;
+        if(job==null && (approvalOpen || activeToast!=null))job=new Job{status="idle",hostId="local"};
+        if(job==null){SetInteractiveFocus(false);ui.titles.Clear();return false;}
+        bool pinnedClick=openerMode==OpenerMode.Click && !demo;
+        bool expand=approvalOpen || pinnedClick || demo || manual || (options.HoverExpand && (hover || t<hoverUntil))
+            || (job.Waiting && t<state.expandUntil) || state.gone.Any(x=>t<x.endExpandedUntil);
+        if(!expand && openerMode==OpenerMode.Click){openerMode=OpenerMode.None;SetInteractiveFocus(false);}
         ui.options=options;ui.notch=!bottom && options.Style=="notch";
-        ui.job=job;ui.ended=ended;ui.demo=demo;ui.removed=demo?1:state.Finished;
-        ui.waiting=demo?(job.Waiting?1:0):state.Waiting;
-        ui.active=demo?(ended?0:3-ui.waiting):state.jobs.Count(x=>!x.Waiting);
-        ui.unread=demo?0:state.current.summary.unread;
+        ui.job=job;ui.demo=demo;ui.removed=demo?(ended?1:0):state.Finished;
+        ui.recent=demo?null:state.gone.FirstOrDefault();
+        ui.waiting=ended?0:demo?(job.Waiting?1:0):state.Waiting;
+        ui.active=ended?0:demo?3-ui.waiting:state.Running;
+        ui.unread=demo || state.current==null?0:state.current.summary.unread;
         ui.expanded=expand;
+        ui.clickPinned=pinnedClick && !approvalOpen;
+        ui.approvalOpen=approvalOpen && expand && !demo;
+        ui.approvalCount=PendingApprovalCount();
+        ui.bridgeLive=bridge!=null && bridge.IsLive;
+        ui.bridgeStatus=ConnectionStatus();
+        ui.activeToast=!expand && !ui.approvalOpen && !demo?activeToast:null;
+        ui.toastQueued=toastQueue.Count;
+        if(ui.approvalOpen)SyncApprovalPanel();
+        else if(approvalHost!=null && approvalHost.Visibility!=Visibility.Collapsed)approvalHost.Visibility=Visibility.Collapsed;
         ui.others=Empty;
         if(expand && options.ShowSessions){
-            if(demo)ui.others=ended?Empty:DemoOthers();
-            else ui.others=ended || job.SummaryOnly?state.jobs:state.jobs.Skip(1).ToArray();
+            if(!demo)ui.others=state.OtherRows(ended);
+            else if(!ended){
+                ui.others=DemoOthers();
+                for(int i=0;i<ui.others.Length;i++)ui.others[i].Number=i+2;
+            }
         }
         if(expand && !demo && titlesItem.Checked)ui.titles.Update(titleIndex,t,job,ui.others);
         else ui.titles.Clear();
-        if(ui.page>=ui.Pages)ui.page=0;
+        if(ui.selectedIndex>=ui.VisibleRowCount)ui.selectedIndex=-1;
         ui.now=demo?1124000:DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         ui.tick=SystemParameters.ClientAreaAnimation?t:0;
-        ui.Width=ui.CardWidth;ui.Height=ui.CardHeight;
+        double cw=ui.CardWidth,ch=ui.CardHeight;
+        ui.Width=cw;ui.Height=ch;
+        root.Width=cw;root.Height=ch;
         Opacity=options.Opacity/100.0;
         ui.InvalidateVisual();
         return true;
@@ -646,28 +959,64 @@ partial class Pulse : Window {
         if(hwnd==IntPtr.Zero)new WindowInteropHelper(this).EnsureHandle();
         Desktop.Place(hwnd,r);
     }
+    void DrainBridgeNotices(double t){
+        if(bridge==null)return;
+        foreach(var n in bridge.DrainNotices()){
+            string title=n.title;
+            string body=n.body;
+            if(String.IsNullOrEmpty(title) && !String.IsNullOrEmpty(n.sessionId)){
+                var match=state.jobs.Concat(state.gone).FirstOrDefault(j=>j.hostId=="local" && j.sessionId==n.sessionId);
+                title=match!=null?ui.Heading(match):(n.kind=="error"?"会话出错":"本轮已完成");
+            }
+            EnqueueToast(n.id,n.sessionId,n.kind,title,body,t);
+        }
+    }
     void Refresh(){
         double t=Now;
+        double dtMs=lastTickTime>0?Math.Min(250,(t-lastTickTime)*1000.0):50;
+        lastTickTime=t;
         if(t>=nextRead){nextRead=t+.65;SyncPlugin(t);}
         if(options==null){timer.Interval=TimeSpan.FromMilliseconds(750);return;}
+        if(bridge!=null){
+            CheckAutoOpenApprovals();
+            DrainBridgeNotices(t);
+            int pending=PendingApprovalCount();
+            string status="Kettu Pulse · "+(pending>0?"待审批 "+pending+" · "+ConnectionStatus():ConnectionStatus());
+            if(status.Length>63)status=status.Substring(0,63);
+            if(tray.Text!=status)tray.Text=status;
+        }
+        if(IsVisible && hwnd!=IntPtr.Zero)
+            StepHover(t,Forms.Cursor.Position,clock.ElapsedMilliseconds,Desktop.Actual(hwnd));
+        TickToasts(t,dtMs);
         bool wasExpanded=ui.expanded;
+        bool wasGrown=ui.IsGrown;
+        bool wasApproval=ui.approvalOpen;
         var display=Desktop.Target(options.Monitor);
         if(display.work.Width<=0 || !Present(t,display.fullscreen)){
+            if(approvalOpen)CloseApproval(false);
+            if(bridge!=null)bridge.Configure(true,titlesItem.Checked,false,options.Preview);
             if(IsVisible)Hide();
-            hover=false;hoverUntil=0;
-            ui.job=null;ui.others=Empty;ui.expanded=false;
+            hover=pointerInside=false;hoverUntil=0;dwellSince=-1;openerMode=OpenerMode.None;
+            SetInteractiveFocus(false);
+            ui.job=ui.recent=null;ui.others=Empty;ui.expanded=false;ui.activeToast=null;
             timer.Interval=TimeSpan.FromMilliseconds(300);
             return;
         }
         timer.Interval=TimeSpan.FromMilliseconds(ui.job.Waiting || ui.ended || ui.job.status=="idle"?100:50);
-        bool entering=!IsVisible || (ui.expanded && !wasExpanded);
+        if(bridge!=null){
+            bridge.Configure(true,titlesItem.Checked,(ui.expanded || ui.approvalOpen) && !ui.demo,options.Preview);
+            bridge.VisibleRows(ui);
+        }
+        bool modeChanged=!IsVisible || ui.expanded!=wasExpanded || ui.IsGrown!=wasGrown || ui.approvalOpen!=wasApproval;
         Position(display);
         if(!IsVisible){Show();Position(display);}
-        if(entering && SystemParameters.ClientAreaAnimation){
-            ui.RenderTransformOrigin=new Point(.5,bottom?1:0);
+        if(modeChanged && SystemParameters.ClientAreaAnimation){
+            root.RenderTransformOrigin=new Point(.5,bottom?1:0);
             var ease=new CubicEase{EasingMode=EasingMode.EaseOut};
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty,new DoubleAnimation(.91,1,TimeSpan.FromMilliseconds(185)){EasingFunction=ease});
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty,new DoubleAnimation(.8,1,TimeSpan.FromMilliseconds(185)){EasingFunction=ease});
+            var dur=TimeSpan.FromMilliseconds(260);
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty,new DoubleAnimation(.97,1,dur){EasingFunction=ease});
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty,new DoubleAnimation(.95,1,dur){EasingFunction=ease});
+            shift.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(bottom?3:-3,0,dur){EasingFunction=ease});
         }
     }
     [STAThread] public static int Main(string[] args){

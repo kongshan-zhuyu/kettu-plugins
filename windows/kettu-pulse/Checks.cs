@@ -25,29 +25,32 @@ class Checks {
         return json.Deserialize<Snapshot>(json.Serialize(s));
     }
     static void Render(){
-        var target=new RenderTargetBitmap(800,930,192,192,PixelFormats.Pbgra32);
+        var target=new RenderTargetBitmap(960,1160,192,192,PixelFormats.Pbgra32);
         var root=new DrawingVisual();
         using(var dc=root.RenderOpen()){
-            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(228,232,240)),null,new Rect(0,0,400,465));
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(18,21,30)),null,new Rect(0,0,480,580));
             for(int i=0;i<4;i++){
-                var cap=new Capsule{job=Pulse.Demo(i==3?2:i==2?1:0),expanded=i==1||i==2,ended=i==3,
-                    active=i==3?0:i==2?2:1,waiting=i==2?1:0,tick=.1,now=1124000,notch=i==0};
+                var cap=new Capsule{job=Pulse.Demo(i==3?2:i==2?1:0),expanded=i==1||i==2,
+                    active=i==3?0:i==2?2:1,waiting=i==2?1:0,tick=.1,now=1124000,notch=i==0,
+                    approvalCount=i==2?1:0,bridgeLive=i==1||i==2,bridgeStatus=i==1||i==2?"本机已连接":"仅快照"};
+                cap.job.Number=1;
+                if(i==3){cap.job=cap.job.EndNotice(0,6);cap.removed=1;}
                 if(i==2){
                     cap.others=Pulse.DemoOthers();
-                    cap.job.Number=1;cap.others[0].Number=2;cap.others[1].Number=3;
+                    cap.others[0].Number=2;cap.others[1].Number=3;
                 }
                 int w=(int)cap.CardWidth,h=(int)cap.CardHeight;
                 cap.Measure(new Size(w,h));cap.Arrange(new Rect(0,0,w,h));cap.UpdateLayout();
                 var part=new RenderTargetBitmap(2*w,2*h,192,192,PixelFormats.Pbgra32);
                 part.Render(cap);part.Freeze();
-                dc.DrawImage(part,new Rect((400-w)/2,new[]{0,48,174,418}[i],w,h));
+                dc.DrawImage(part,new Rect((480-w)/2,new[]{0,48,220,520}[i],w,h));
             }
         }
         target.Render(root);
         var pixel=new byte[4];
-        foreach(int y in new[]{10,56,182,429}){
-            target.CopyPixels(new Int32Rect(300,y*2,1,1),pixel,4,0);
-            Check(pixel[0]<150,"card rendered "+y);
+        foreach(int y in new[]{10,56,228,530}){
+            target.CopyPixels(new Int32Rect(480,y*2,1,1),pixel,4,0);
+            Check(pixel[0]<80,"card rendered "+y);
         }
         var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(target));
         using(var stream=File.Create("preview.png"))png.Save(stream);
@@ -83,7 +86,8 @@ class Checks {
         var cap=new Capsule{job=Pulse.Demo(0),expanded=true,active=2,others=new[]{Pulse.DemoOthers()[0]},now=1124000};
         var samples=new[]{
             new[]{"gpt-5.2-codex","gpt-5.2-codex"},new[]{"gpt-4o-mini","gpt-4o-mini"},
-            new[]{"gpt-6.3-astra","gpt-6.3-astra"},
+            new[]{"gpt-6.2-sol","gpt-6.2-sol"},new[]{"gpt-6.2-sol-private","gpt-6.2-sol"},
+            new[]{"gpt-6.2-solar","gpt-6.2"},new[]{"gpt-6.3-astra","gpt-6.3-astra"},
             new[]{"gpt-6.3-astra-private-team","gpt-6.3-astra"},
             new[]{"gpt-6.3-astra_internal","gpt-6.3-astra"},
             new[]{"gpt-6.3-astral","gpt-6.3"},
@@ -178,7 +182,7 @@ class Checks {
             Check(cap.titles.Get(new Job{sessionId="one",hostId="remote"})==null &&
                   cap.titles.Get(new Job{sessionId="unused",hostId="local"})==null,"skip remote collision and unrelated titles");
             Check(!Draw(cap,1).SequenceEqual(hidden),"visible titles change render");
-            var image=new RenderTargetBitmap(704,2*(int)cap.CardHeight,192,192,PixelFormats.Pbgra32);
+            var image=new RenderTargetBitmap(2*(int)cap.CardWidth,2*(int)cap.CardHeight,192,192,PixelFormats.Pbgra32);
             image.Render(cap);
             var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));
             using(var file=File.Create("title-preview.png"))png.Save(file);
@@ -219,26 +223,31 @@ class Checks {
     }
     static void RenderList(){
         var job=Pulse.Demo(1);
+        job.Number=1;
         job.model="claude-3-7-sonnet-20250219";
         job.plan=new Plan{done=123,total=456};
-        var rows=Enumerable.Range(0,6).Select(i=>{
+        var rows=Enumerable.Range(0,7).Select(i=>{
             var j=Pulse.Demo(0);
-            j.sessionId="row"+i;
+            j.sessionId="row"+i;j.Number=i+2;
             j.model=i%2==0?"gemini-2.5-flash-preview-05-20":"gpt-5.2-codex";
             if(i%2==0)j.hostId="remote";
             j.phase="compact";j.plan=job.plan;return j;
         }).ToArray();
-        var cap=new Capsule{job=job,others=rows,expanded=true,waiting=1,active=6,unread=28,now=99888000};
+        var cap=new Capsule{job=job,others=rows,expanded=true,waiting=1,active=7,unread=28,now=99888000,bridgeLive=true,bridgeStatus="本机已连接"};
         int w=(int)cap.CardWidth,h=(int)cap.CardHeight;
         cap.Measure(new Size(w,h));cap.Arrange(new Rect(0,0,w,h));cap.UpdateLayout();
         var png=new PngBitmapEncoder();
         var target=new RenderTargetBitmap(2*w,2*h,192,192,PixelFormats.Pbgra32);
         target.Render(cap);
-        Check(cap.Pages==2 && cap.PageDirection(new Point(323,128))==1,"long labels and four visible rows");
+        Check(cap.CompactRows && cap.VisibleRowCount==6 && cap.OverflowCount==2 &&
+            cap.HitMoreRow(new Point(80,h-20)) && cap.Row(0)==job && cap.Row(4)==rows[3],
+            "adaptive list: >6 rows renders 6 compact single-line rows plus More row");
         png.Frames.Add(BitmapFrame.Create(target));
         using(var stream=File.Create("list-preview.png"))png.Save(stream);
-        cap.page=1;
-        Check(cap.CardHeight==h,"short last page keeps the same window height");
+        var fourCap=new Capsule{job=job,others=rows.Take(3).ToArray(),expanded=true,waiting=1,active=3,now=99888000};
+        Check(!fourCap.CompactRows && fourCap.VisibleRowCount==4 && fourCap.OverflowCount==0,"1-4 sessions use two-line rows");
+        var sixCap=new Capsule{job=job,others=rows.Take(5).ToArray(),expanded=true,waiting=1,active=5,now=99888000};
+        Check(sixCap.CompactRows && sixCap.VisibleRowCount==6 && sixCap.OverflowCount==0,"5-6 sessions use compact one-line rows without More");
     }
     static void Transitions(){
         var m=new MonitorState();bool end;
@@ -262,9 +271,10 @@ class Checks {
         Check(m.Next(Frame(true,run,ask),14,o)&&m.Pick(14,false,o,out end).Waiting,"waiting first, sound once");
         m.Next(Frame(true,ask),15,o);Check(m.Pick(15,false,o,out end).Waiting&&!end,"waiting beats completion");
         m.Next(Frame(true,run),16,o);m.Next(Frame(true,run,ask),17,o);m.Next(Frame(true,run),18,o);
-        m.Next(Frame(true,run,ask),19,o);Check(m.until==0,"resumed task cancels end");
+        m.Next(Frame(true,run,ask),19,o);Check(m.Finished==0,"resumed task cancels end");
         m.Next(Frame(true,run),20,o);m.Next(Frame(true),21,o);m.Next(Frame(true,run),22,o);
-        Check(!m.Pick(22,false,o,out end).Waiting&&!end,"quick restart");
+        Check(!m.Pick(22,false,o,out end).Waiting && !end && m.Finished==1 &&
+            m.gone[0].Key==ask.Key,"quick restart removes only its own notice");
         m.Next(new Snapshot(),23,o);Check(m.Pick(23,false,o,out end)!=null,"invalid frame ignored");
         o.NotifyEnd=o.NotifyWaiting=false;
         Check(!m.Next(Frame(true,ask),24,o) && m.Pick(24,true,o,out end)==null && m.expandUntil==0,"both alerts disabled");
@@ -283,11 +293,14 @@ class Checks {
         m.Next(frame,27,o);Check(m.Finished==2,"two online sessions ended together");
         m.Next(Frame(true,run),28,o);Check(m.Finished==0,"resumed plus disconnected host clears batch");
         Check(!Frame(true,run,run).Valid,"duplicate identity rejected");
-        Check(remote.Details(o,1124000)=="远程   ·   gpt-5.2   ·   约 2 分 4 秒","source, model and estimated duration");
+        remote.agentId="codex~private";
+        Check(remote.Agent=="Codex" && remote.Details(o)=="远程 · gpt-5.2" &&
+            remote.Duration(1124000)=="运行约 2 分 4 秒","safe family, source, model and estimated duration");
         remote.model="gpt-5-private-team";
-        Check(remote.Details(o,1)=="远程   ·   gpt-5","custom model suffix suppressed");
+        Check(remote.Details(o)=="远程 · gpt-5","custom model suffix suppressed");
         remote.model="private/name";remote.agentId="private";remote.plan.done=9;
-        Check(remote.Details(o,1)=="远程" && remote.Agent=="Kettu" && !remote.HasPlan,"private text, future start, invalid plan suppressed");
+        Check(remote.Details(o)=="远程" && remote.Duration(1)==null && remote.Agent=="Kettu" && !remote.HasPlan,
+            "private text, future start, invalid plan suppressed");
         Check(Login.Match(null,"cmd")==false && Login.Match("cmd","cmd")==true && Login.Match("other","cmd")==null,
             "login disabled by default, exact command only");
         var partial=Frame(true);partial.summary.running=1;
@@ -301,6 +314,27 @@ class Checks {
         Check(m.Next(pending,30,o) && m.Pick(30,true,o,out end).SummaryOnly &&
             !m.Next(pending,31,o) && m.jobs.Length==1,"aggregate workflow request, no invented session or repeated alert");
         Check(!m.Next(Frame(true,run),32,o) && m.Pick(32,true,o,out end)==null,"workflow request cleared without end");
+
+        var early=Pulse.Demo(1);early.sessionId="early";early.startedAt=990000;
+        var login=Pulse.Demo(1);login.sessionId="login";login.status="sign_in";login.waitingKind=null;
+        var mixed=Frame(true,run,login,ask,early);
+        mixed.summary.waiting=mixed.hosts[0].waiting=5;
+        m.Next(mixed,33,o);
+        var list=m.OtherRows(false);
+        Check(m.Pick(33,false,o,out end).Key==early.Key && list[0].Key==ask.Key && list[1].Key==login.Key &&
+            list[2].SummaryOnly && list[2].Requests==2 && list[3].Key==run.Key && list.Length==4,
+            "oldest request first, undated login and unassigned requests precede the running row");
+        Check(early.Duration(1050000)=="等待约 1 分 0 秒" && login.Duration(1050000)==null &&
+            early.Duration(1)==null,"only valid request timestamps have waiting estimates");
+        m.Next(Frame(true,run,ask),34,o);
+        m.Next(Frame(true,run),35,o);
+        Check(m.Finished==3 && m.Pick(40,false,o,out end).Key==run.Key && !end && m.Finished==1 &&
+            m.gone[0].Key==ask.Key && !m.gone[0].HasPlan && m.gone[0].Duration(1124000)==null,
+            "independent end timeouts leave running identity and no stale progress");
+        run.plan=new Plan{total=3,done=0};
+        Check(run.HasPlan,"zero of three visible");
+        run.plan.done=1;Check(run.HasPlan,"one of three visible");
+        run.plan.done=3;Check(!run.HasPlan,"completed plan hidden");
     }
     static void Layout(){
         var screen=new Drawing.Rectangle(-1920,-300,1920,1080);
@@ -325,7 +359,9 @@ class Checks {
         var extension=(Map)((Map)root["extensions"])["sh.kettu"];
         var settings=((object[])extension["settings"]).Cast<Map>().ToDictionary(s=>(string)s["key"]);
         Check((string)root["name"]=="kettu-pulse" && (string)root["version"]==typeof(Pulse).Assembly.GetName().Version.ToString(3)
-            && (int)extension["format"]==1 && settings.Count==19,"manifest identity, version and setting count");
+            && (int)extension["format"]==1 && settings.Count==22 &&
+            (string)settings["endpoint"]["type"]=="url" && (string)settings["pairKey"]["type"]=="secret" &&
+            (string)extension["script"]=="./main.js","manifest identity, version and setting count");
         string file=Path.GetTempFileName();
         try{
             var gate=new PluginControl(file,Path.GetTempPath(),file+".binding");
@@ -340,6 +376,7 @@ class Checks {
             var defaults=read();
             foreach(var pair in settings){
                 string key=pair.Key;
+                if(key=="pairKey" || key=="endpoint")continue;
                 var setting=pair.Value;
                 var field=typeof(Options).GetField(Char.ToUpperInvariant(key[0])+key.Substring(1));
                 Func<Options,object> value=o=>field.FieldType==typeof(int)?field.GetValue(o).ToString():field.GetValue(o);
@@ -463,7 +500,7 @@ partial class Pulse {
                 "repeated disable clears tasks and demo, no snapshot reads");
             entries[gate.LocalId]=record(true,new {onlyAlerts=true,bottom=true});
             save();window.SyncPlugin(7);
-            Checks.Check(reads==5 && window.state.current!=null && window.state.until==0 &&
+            Checks.Check(reads==5 && window.state.current!=null && window.state.Finished==0 &&
                 window.onlyAlerts && window.bottom,"resume with fresh state");
             entries.Remove(gate.LocalId);save();window.SyncPlugin(8);
             Checks.Check(reads==5 && window.options==null && window.state.current==null,"uninstall pauses");
@@ -502,7 +539,7 @@ partial class Pulse {
                 !o.HoverExpand && o.CollapseSeconds==3,"all new configuration fields load");
             window.hover=true;
             Checks.Check(!window.Present(20,true) && window.Present(20,false) && window.ui.notch && !window.ui.expanded &&
-                window.Opacity==.7 && window.ui.job.Details(o,1124000)=="" && window.listItem.Enabled,
+                window.Opacity==.7 && window.ui.job.Details(o)=="" && window.listItem.Enabled,
                 "fullscreen hides then restores, hover and details disabled");
             window.listItem.PerformClick();
             Checks.Check(window.Present(window.Now,false) && window.ui.expanded && window.ui.others.Length==0,
@@ -520,6 +557,10 @@ partial class Pulse {
                 values=new {hoverExpand=false,collapseSeconds="10"}};
             save();window.SyncPlugin(24);
             window.CheckManual();
+            entries.Clear();
+            entries[gate.LocalId]=record(true,new {endpoint=PulseBridge.Origin,preview=false});
+            save();window.SyncPlugin(25);
+            window.CheckInlineApproval();
         } finally {
             File.Delete(file+".index");File.Delete(file+".preference");File.Delete(file);
             if(window!=null){window.Cleanup();window.Close();}
@@ -540,8 +581,8 @@ partial class Pulse {
                 window.state.Next(Checks.Frame(true,Demo(0)),t,window.options);
             },file+".index",file+".preference");
             var json=new JavaScriptSerializer();
-            const string release="1.1.3";
-            Checks.Check(PluginControl.Version==release,"community gate matches 1.1.3");
+            const string release="1.2.0";
+            Checks.Check(PluginControl.Version==release,"community gate matches 1.2.0");
             var contents=new Map{{"name","kettu-pulse"},{"version",release}};
             var source=new Map{{"kind","kettu"},{"id",listing}};
             var record=new Map{{"id",key},{"source",source},{"development",false},{"enabled",true},
@@ -569,15 +610,15 @@ partial class Pulse {
             record["enabled"]=true;save();
             Checks.Check(gate.Bind(line,value=>value==line) && File.ReadAllText(binding)==json.Serialize(line),
                 "confirmed binding saves only public source");
-            record["revision"]=contents["version"]="1.1.2";save();
-            paused("older plugin with 1.1.3 EXE");
+            record["revision"]=contents["version"]="1.1.3";save();
+            paused("older plugin with 1.2.0 EXE");
             Checks.Check(!gate.Bind(line,accept),"cannot rebind an outdated community install");
             record["revision"]=release;save();paused("plugin contents not yet updated");
             contents["version"]=release;save();
             window.SyncPlugin(2);
             Checks.Check(reads==1 && window.options.Id==key && window.bottom && !window.options.ShowModel &&
                 window.Present(2,false) && File.ReadAllText(binding)==json.Serialize(line),
-                "upgrade to 1.1.3 resumes with original binding and settings");
+                "upgrade to 1.2.0 resumes with original binding and settings");
             window.demoUntil=30;
             record["enabled"]=false;save();paused("disabled clears active demo and task");
             record["enabled"]=true;save();window.SyncPlugin(3);
@@ -594,8 +635,8 @@ partial class Pulse {
             reject(record,"origin",origin+"-fake");
             reject(record,"development",true);
             reject(record,"development","false");
-            reject(record,"revision","1.1.2");
-            reject(record,"revision","1.1.4");
+            reject(record,"revision","1.1.3");
+            reject(record,"revision","1.2.1");
             reject(record,"enabled","true");
             reject(record,"values",null);
             reject(record,"values",new object[0]);
@@ -604,7 +645,7 @@ partial class Pulse {
             reject(source,"kind","github");
             reject(source,"id","abcdefgh24");
             reject(contents,"name","unrelated");
-            reject(contents,"version","1.1.4");
+            reject(contents,"version","1.2.1");
             plugins[gate.GithubId]=new {id=gate.GithubId,source=new {kind="github",url=PluginControl.Github},
                 enabled=true,contents,values=new {}};
             save();paused("GitHub plus community");
@@ -667,7 +708,7 @@ partial class Pulse {
         var second=Demo(0);second.sessionId="second";
         state.Next(Checks.Frame(true,running,second),Now,options);
         listItem.PerformClick();
-        Checks.Check(Present(Now,false) && ui.expanded && ui.others.Length==0 && ui.job.Details(options,1124000).Contains("gpt-5.2"),
+        Checks.Check(Present(Now,false) && ui.expanded && ui.others.Length==0 && ui.job.Details(options).Contains("gpt-5.2"),
             "manual details with both hover and extra rows disabled");
         Checks.Check(Present(listUntil+.1,false) && !ui.expanded,"manual details close on timer");
     }
@@ -681,10 +722,10 @@ partial class Pulse {
         var jobs=Enumerable.Range(0,7).Select(i=>{var j=Demo(i==6?1:0);j.sessionId="demo"+i;return j;}).ToArray();
         options.CollapseSeconds=3;
         state.Next(Checks.Frame(true,jobs),25,options);
-        Checks.Check(Present(25,false) && ui.expanded && ui.job.Waiting && ui.Pages==2 &&
-            ui.PageDirection(new Point(310,129))==1 && ui.PageDirection(new Point(280,129))==-1,"waiting list and page hit regions");
-        TurnPage(1);Checks.Check(ui.page==1,"list advances");TurnPage(1);
-        Checks.Check(ui.page==0 && Present(29,false) && !ui.expanded && ui.job.Waiting,"waiting remains compact after timeout");
+        Checks.Check(Present(25,false) && ui.expanded && ui.job.Waiting && ui.CompactRows && ui.VisibleRowCount==6 && ui.OverflowCount>=1 &&
+            ui.HitMoreRow(new Point(100,ui.CardHeight-20)),
+            "waiting list adapts to 6 compact rows plus overflow More row");
+        Checks.Check(Present(29,false) && !ui.expanded && ui.job.Waiting,"waiting remains compact after timeout");
         hover=true;
         Checks.Check(Present(30,false) && ui.expanded && ui.others.Length==6,"hover expands list");
         hover=false;
@@ -737,9 +778,401 @@ partial class Pulse {
         state=new MonitorState();
         state.Next(Checks.Frame(true,jobs),51,options);
         state.Next(Checks.Frame(true,jobs.Take(6).ToArray()),52,options);
-        Checks.Check(Present(52,false) && ui.ended && ui.Pages==2,"end notice with remaining sessions");
-        TurnPage(1);
-        Checks.Check(Present(Now,false) && ui.ended && ui.page==1,"paging keeps end notice and page");
+        Checks.Check(Present(52,false) && !ui.ended && ui.VisibleRowCount==6 && ui.OverflowCount==1 && ui.active==6 && ui.removed==1 &&
+            ui.others.Last().Ended && ui.others.Last().Number==1,"ended session follows all remaining sessions");
         state=new MonitorState();
+    }
+
+    static string SignTest(string key,string data){
+        using(var h=new System.Security.Cryptography.HMACSHA256(Encoding.UTF8.GetBytes(key)))
+            return BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(data))).Replace("-","").ToLowerInvariant();
+    }
+    static string BridgeSync(PulseBridge link,string key,object[] cards,long helloDeltaMs,object ackResult=null){
+        var json=new JavaScriptSerializer();
+        string nonce=PulseBridge.RandomHex(24);
+        string hBody=json.Serialize(new {at=PulseBridge.UtcNowMs+helloDeltaMs});
+        string hRaw=json.Serialize(new {stage="hello",nonce,body=hBody,mac=SignTest(key,"in|hello|"+nonce+"|"+hBody)});
+        var hRes=(Map)json.DeserializeObject(link.Handle(hRaw));
+        var hData=(Map)json.DeserializeObject((string)hRes["body"]);
+        string sBody=json.Serialize(new {challenge=(string)hData["challenge"],sessions=new object[0],cards,result=ackResult});
+        string sRaw=json.Serialize(new {stage="sync",nonce,body=sBody,mac=SignTest(key,"in|sync|"+nonce+"|"+sBody)});
+        return link.Handle(sRaw);
+    }
+    static string CollectText(DependencyObject node){
+        var sb=new StringBuilder();
+        Action<DependencyObject> walk=null;
+        walk=cur=>{
+            if(cur==null)return;
+            var tb=cur as System.Windows.Controls.TextBlock;
+            if(tb!=null){
+                if(!String.IsNullOrEmpty(tb.Text))sb.AppendLine(tb.Text);
+                else if(tb.Inlines.Count>0){
+                    var line=new StringBuilder();
+                    foreach(var inl in tb.Inlines){
+                        var run=inl as System.Windows.Documents.Run;
+                        if(run!=null)line.Append(run.Text);
+                    }
+                    if(line.Length>0)sb.AppendLine(line.ToString());
+                }
+            }
+            int count=VisualTreeHelper.GetChildrenCount(cur);
+            for(int i=0;i<count;i++)walk(VisualTreeHelper.GetChild(cur,i));
+            var b=cur as System.Windows.Controls.Border;
+            if(b!=null && b.Child!=null && count==0)walk(b.Child);
+            var cc=cur as System.Windows.Controls.ContentControl;
+            if(cc!=null && cc.Content is DependencyObject && count==0)walk((DependencyObject)cc.Content);
+            var sv=cur as System.Windows.Controls.ScrollViewer;
+            if(sv!=null && sv.Content is DependencyObject && count==0)walk((DependencyObject)sv.Content);
+            var p=cur as System.Windows.Controls.Panel;
+            if(p!=null && count==0)foreach(UIElement ch in p.Children)walk(ch);
+        };
+        walk(node);
+        return sb.ToString();
+    }
+    void VerifyWholeWindowDpi(string stateName){
+        var box=(UIElement)Content;
+        foreach(double dpiScale in new[]{1.0,1.25,1.5}){
+            double w=ui.CardWidth*dpiScale,h=ui.CardHeight*dpiScale;
+            box.Measure(new Size(w,h));
+            box.Arrange(new Rect(0,0,w,h));
+            root.UpdateLayout();
+            Checks.Check(Math.Abs(root.DesiredSize.Width-ui.CardWidth)<=0.5 &&
+                Math.Abs(root.DesiredSize.Height-ui.CardHeight)<=0.5,
+                stateName+" @"+(int)(dpiScale*100)+"% root stays locked to ("+ui.CardWidth+"x"+ui.CardHeight+") got ("+
+                Math.Round(root.DesiredSize.Width,1)+"x"+Math.Round(root.DesiredSize.Height,1)+")");
+            Checks.Check(Math.Abs(ui.ActualWidth-ui.CardWidth)<=0.5 && Math.Abs(ui.ActualHeight-ui.CardHeight)<=0.5,
+                stateName+" @"+(int)(dpiScale*100)+"% shell size matches CardWidth/Height");
+            if(approvalHost.Visibility==Visibility.Visible){
+                var tl=approvalHost.TranslatePoint(new Point(0,0),ui);
+                var br=approvalHost.TranslatePoint(new Point(approvalHost.ActualWidth,approvalHost.ActualHeight),ui);
+                Checks.Check(tl.X>=15 && tl.Y>=Capsule.Header && br.X<=ui.ActualWidth-15 && br.Y<=ui.ActualHeight+0.5,
+                    stateName+" @"+(int)(dpiScale*100)+"% approvalHost stays inside black shell ["+
+                    Math.Round(tl.X,1)+","+Math.Round(tl.Y,1)+".."+Math.Round(br.X,1)+","+Math.Round(br.Y,1)+"] in "+ui.ActualWidth+"x"+ui.ActualHeight);
+                bool allFit=true;
+                Action<DependencyObject> checkTree=null;
+                checkTree=node=>{
+                    var fe=node as FrameworkElement;
+                    if(fe!=null && fe.Visibility==Visibility.Visible && fe.ActualWidth>0 && fe.ActualHeight>0){
+                        var p0=fe.TranslatePoint(new Point(0,0),ui);
+                        var p1=fe.TranslatePoint(new Point(fe.ActualWidth,fe.ActualHeight),ui);
+                        if(p0.X<-0.5 || p1.X>ui.ActualWidth+0.5)allFit=false;
+                    }
+                    int n=VisualTreeHelper.GetChildrenCount(node);
+                    for(int i=0;i<n;i++)checkTree(VisualTreeHelper.GetChild(node,i));
+                };
+                checkTree(approvalHost);
+                Checks.Check(allFit,stateName+" @"+(int)(dpiScale*100)+"% all approval descendants fit inside shell width");
+            }
+        }
+    }
+    RenderTargetBitmap CaptureWholeWindow(double dpiScale=1.25){
+        var box=(System.Windows.Controls.Viewbox)Content;
+        double lw=ui.CardWidth,lh=ui.CardHeight;
+        double sw=lw*dpiScale,sh=lh*dpiScale;
+        box.Measure(new Size(sw,sh));
+        box.Arrange(new Rect(0,0,sw,sh));
+        root.UpdateLayout();
+        // Render the real root after Viewbox measured & arranged it at dpiScale (never mutating root.Width/Height!)
+        var dv=new DrawingVisual();
+        using(var dc=dv.RenderOpen()){
+            dc.DrawRectangle(new VisualBrush(root){Stretch=Stretch.None,AlignmentX=AlignmentX.Left,AlignmentY=AlignmentY.Top},null,new Rect(0,0,lw,lh));
+        }
+        var bmp=new RenderTargetBitmap((int)Math.Round(lw*2),(int)Math.Round(lh*2),192,192,PixelFormats.Pbgra32);
+        bmp.Render(dv);bmp.Freeze();
+        return bmp;
+    }
+    void CheckAutoAuth(){
+        // 1. Official RFC 7748 Section 6.1 X25519 test vector
+        var aPriv=X25519.FromHex("a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4");
+        var bPub=X25519.FromHex("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+        var expected="c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552";
+        Checks.Check(X25519.Hex(X25519.ScalarMult(aPriv,bPub))==expected,"RFC 7748 X25519 test vector");
+
+        // 2. DPAPI AutoIdentity create, reload, source isolation & unpair never resurrects
+        string dir=Path.Combine(Path.GetTempPath(),"pulse-auth-"+Guid.NewGuid().ToString("N"));
+        try{
+            var id1=AutoIdentity.LoadOrCreate(dir,"p111111111111",true);
+            var id1Reload=AutoIdentity.LoadOrCreate(dir,"p111111111111",false);
+            Checks.Check(id1!=null && id1Reload!=null && id1.Fingerprint==id1Reload.Fingerprint && id1.PublicHex==id1Reload.PublicHex,
+                "DPAPI auto identity persists stable fingerprint per source");
+            // Source isolation: copying key file to another plugin ID must fail DPAPI entropy check.
+            File.Copy(AutoIdentity.AutoKeyPath(dir,"p111111111111"),AutoIdentity.AutoKeyPath(dir,"p222222222222"));
+            bool wrongSourceFailed=false;
+            try{AutoIdentity.LoadOrCreate(dir,"p222222222222",false);}catch{wrongSourceFailed=true;}
+            Checks.Check(wrongSourceFailed,"DPAPI auto identity enforces source isolation");
+            // Mutual X25519 auth handshake + wrong fingerprint rejection
+            var autoBridge=new PulseBridge(id1,0);
+            autoBridge.Configure(true,true,true,false);
+            var cPriv=X25519.Clamp(X25519.RandomBytes(32));
+            string cPub=X25519.Hex(X25519.PublicKey(cPriv));
+            string cFp=X25519.ClientFingerprint(cPub);
+            var ePriv=X25519.Clamp(X25519.RandomBytes(32));
+            string ePub=X25519.Hex(X25519.PublicKey(ePriv));
+            var json=new JavaScriptSerializer();
+            string nonce=PulseBridge.RandomHex(24);
+            string aBody=json.Serialize(new {at=PulseBridge.UtcNowMs,pub=cPub,eph=ePub});
+            string aRaw=json.Serialize(new {stage="auth",nonce,body=aBody,mac=""});
+            // Wrong endpoint fingerprint rejected
+            autoBridge.SetAutoPeer(new string('0',32),cFp);
+            bool badEp=false;try{autoBridge.Handle(aRaw);}catch(InvalidDataException){badEp=true;}
+            Checks.Check(badEp,"auto auth rejects mismatched endpoint fingerprint");
+            // Wrong client fingerprint rejected
+            autoBridge.SetAutoPeer(id1.Fingerprint,new string('f',32));
+            bool badCli=false;try{autoBridge.Handle(aRaw);}catch(InvalidDataException){badCli=true;}
+            Checks.Check(badCli,"auto auth rejects impersonating client without host status fingerprint");
+            // Valid mutual auth -> derives ephemeral key -> hello confirms -> replay rejected
+            autoBridge.SetAutoPeer(id1.Fingerprint,cFp);
+            var aRes=(Map)json.DeserializeObject(autoBridge.Handle(aRaw));
+            var srv=(Map)json.DeserializeObject((string)aRes["body"]);
+            string sPub=(string)srv["pub"],sEph=(string)srv["eph"],aCh=(string)srv["challenge"];
+            long sAt=Convert.ToInt64(srv["at"]);
+            Checks.Check(X25519.ServerFingerprint(sPub)==id1.Fingerprint,"server proves pinned public fingerprint");
+            var dh1=X25519.ScalarMult(ePriv,X25519.FromHex(sEph));
+            var dh2=X25519.ScalarMult(ePriv,X25519.FromHex(sPub));
+            var dh3=X25519.ScalarMult(cPriv,X25519.FromHex(sEph));
+            string transcript="kettu-pulse-auth-v2|"+id1.Fingerprint+"|"+cFp+"|"+nonce+"|"+aCh+"|"+sPub+"|"+cPub+"|"+ePub+"|"+sEph+"|"+sAt;
+            string ikm=X25519.Hex(dh1)+X25519.Hex(dh2)+X25519.Hex(dh3);
+            string sessKey=SignTest(ikm,"key|"+transcript);
+            Checks.Check((string)aRes["mac"]==SignTest(sessKey,"srv|"+transcript),"mutual X25519 server MAC verified");
+            BridgeSync(autoBridge,sessKey,new object[0],0);
+            Checks.Check(autoBridge.IsLive && autoBridge.Status=="本机已连接","3-way mutual auth activates ephemeral session key");
+            bool replayAuth=false;try{autoBridge.Handle(aRaw);}catch(InvalidDataException){replayAuth=true;}
+            Checks.Check(replayAuth,"replayed auth nonce rejected");
+            // Legacy manual bridge strictly rejects stage=auth (no silent downgrade)
+            var legacyBridge=new PulseBridge(PulseBridge.RandomHex(32),0);
+            legacyBridge.Configure(true,true,true,false);
+            bool legacyNoDowngrade=false;try{legacyBridge.Handle(aRaw);}catch(InvalidDataException){legacyNoDowngrade=true;}
+            Checks.Check(legacyNoDowngrade,"legacy manual bridge rejects auto auth (no silent downgrade)");
+            // Unpair persists flag and prevents auto-resurrection
+            AutoIdentity.MarkUnpaired(dir,"p111111111111");
+            Checks.Check(AutoIdentity.IsUnpaired(dir,"p111111111111") && AutoIdentity.LoadOrCreate(dir,"p111111111111",true)==null,
+                "unpair persists and never auto-resurrects");
+        }finally{try{Directory.Delete(dir,true);}catch{}}
+    }
+    void CheckInlineApproval(){
+        CheckAutoAuth();
+        string secret=PulseBridge.RandomHex(32);
+        var link=new PulseBridge(secret,0);
+        link.Configure(true,true,true,false);
+        pairedId=options.Id;
+        bridge=ui.bridge=link;
+        titlesItem.Checked=true;
+        state.Next(Checks.Frame(true,Demo(1)),60,options);
+        // Handshake window must stay 4s, not extended to 5 minutes.
+        bool staleRejected=false;
+        try{BridgeSync(link,secret,new object[0],5000);}catch(InvalidDataException){staleRejected=true;}
+        Checks.Check(staleRejected,"handshake window stays strict (4s)");
+        // Zero-item state: main header hides "查看审批 0" when 0 pending; right-click backup shows compact "暂无待审批" with zero jargon & zero overflow.
+        BridgeSync(link,secret,new object[0],0);
+        state=new MonitorState();
+        var singleRun=Demo(0);singleRun.sessionId="single-1";singleRun.agentId="codex";singleRun.model="gpt-6.3-astra";
+        singleRun.startedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-40000;
+        singleRun.plan=null;
+        var singleFrame=Checks.Frame(true,singleRun);singleFrame.summary.unread=3;singleFrame.hosts[0].unread=3;
+        state.Next(singleFrame,60,options);
+        hover=true;
+        Checks.Check(Present(60,false) && ui.expanded && ui.approvalCount==0 && ui.bridgeLive &&
+            !ui.ShowGroups && !ui.ShowApprovalTrigger && ui.CardHeight==Capsule.Header+Capsule.RowTwoLine+10,
+            "single running session hides footer, redundant group header, and zero-approval orange badge");
+        VerifyWholeWindowDpi("single-running");
+        var bmpSingleRun=CaptureWholeWindow(1.25);
+        OpenApproval(false);
+        Checks.Check(Present(60,false) && ui.approvalOpen && !approvalExpired && ui.CardHeight<=140,
+            "right-click zero-item approval opens compact drawer");
+        string emptyText=CollectText(approvalHost);
+        Checks.Check(emptyText.Contains("暂无待审批") && !emptyText.Contains("execute") && !emptyText.Contains("无会话") && !emptyText.Contains("旧配对"),
+            "zero-item approval shows brief clean text without dev jargon");
+        VerifyWholeWindowDpi("zero-approval");
+        var bmpEmptyApproval=CaptureWholeWindow(1.25);
+        // Also verify real positioned HWND at system DPI (125% = 120 DPI) with approval open!
+        Show();
+        var disp=Desktop.Target("primary");
+        Position(disp);
+        Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate{}));
+        Position(disp);
+        UpdateLayout();
+        var realAppTL=approvalHost.TranslatePoint(new Point(0,0),ui);
+        var realAppBR=approvalHost.TranslatePoint(new Point(approvalHost.ActualWidth,approvalHost.ActualHeight),ui);
+        Checks.Check(realAppTL.X>=15 && realAppBR.X<=ui.ActualWidth-15 && Math.Abs(root.ActualWidth-ui.CardWidth)<=0.5,
+            "real HWND at "+disp.dpi+" DPI keeps approval drawer strictly inside black shell");
+        Hide();
+        CloseApproval(true);
+        // Velocity-aware hover (fast swipe ignored, 120ms low-speed direct expand, 400ms leave grace, re-enter cancels)
+        hover=false;openerMode=OpenerMode.None;ui.expanded=false;hoverUntil=0;
+        var winRect=new Drawing.Rectangle(500,10,256,34);
+        StepHover(70.00,new Drawing.Point(510,20),70000,winRect);
+        StepHover(70.05,new Drawing.Point(650,20),70050,winRect); // 140px / 50ms = 2.8 px/ms (fast swipe!)
+        StepHover(70.14,new Drawing.Point(652,20),70140,winRect); // only 90ms since fast swipe
+        Checks.Check(!hover,"fast swipe does not trigger expansion");
+        StepHover(70.20,new Drawing.Point(652,20),70200,winRect); // >=120ms low-speed dwell -> direct expand!
+        Checks.Check(hover && openerMode==OpenerMode.Hover,"low-speed 120ms dwell directly expands");
+        ui.expanded=true;
+        StepHover(70.25,new Drawing.Point(100,400),70250,winRect); // leave -> 400ms grace
+        Checks.Check(!hover && hoverUntil>=70.64,"leave starts 400ms grace");
+        StepHover(70.45,new Drawing.Point(540,20),70450,winRect); // move back inside cancels grace!
+        Checks.Check(hoverUntil==0,"re-entering cancels leave collapse");
+        // Click-pin + keyboard Up/Down/Esc (clean 4-session two-line showcase)
+        state=new MonitorState();
+        PinOpenByClick();
+        var agents4=new[]{"claude","codex","gemini","claude"};
+        var models4=new[]{"claude-sonnet-4","gpt-5.4","gemini-2.5-pro","claude-opus-4"};
+        long nowMs=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var fourJobs=Enumerable.Range(0,4).Select(i=>{var j=Demo(i==0?1:0);j.sessionId="k"+i;j.agentId=agents4[i];j.model=models4[i];j.startedAt=nowMs-(i+1)*95000;j.plan=new Plan{done=i+1,total=5};return j;}).ToArray();
+        state.Next(Checks.Frame(true,fourJobs),71,options);
+        Present(71,false);
+        Checks.Check(HandleKey(System.Windows.Input.Key.Down) && ui.selectedIndex==0 &&
+            HandleKey(System.Windows.Input.Key.Down) && ui.selectedIndex==1 &&
+            HandleKey(System.Windows.Input.Key.Up) && ui.selectedIndex==0 &&
+            ui.VisibleRowCount==4 && ui.OverflowCount==0 && ui.ShowGroups,"keyboard Up/Down selects 4-row two-line session list");
+        VerifyWholeWindowDpi("open-4-rows");
+        var bmpOpen4=CaptureWholeWindow(1.25);
+        Checks.Check(HandleKey(System.Windows.Input.Key.Escape) && openerMode==OpenerMode.None,"Esc collapses click-pinned panel");
+        // Real-event notification queue (2s done, 4s limit, 6s error, priority preemption, hover pause, no disturb when open)
+        state=new MonitorState();
+        var runJob=Demo(0);runJob.sessionId="run-only";runJob.agentId="claude";runJob.model="claude-sonnet-4";runJob.startedAt=nowMs-45000;runJob.plan=new Plan{done=2,total=5};
+        state.Next(Checks.Frame(true,runJob),72,options);
+        hover=false;openerMode=OpenerMode.None;hoverUntil=0;listUntil=0;ui.expanded=false;
+        EnqueueToast("n1","s1","done","完成任务","已保存文件",72);
+        Checks.Check(activeToast!=null && activeToast.DurationMs==2000,"done toast lasts 2s");
+        EnqueueToast("n2","s2","error","Gemini #3 · 执行出错","网络请求超时，请检查本地配置",72.1);
+        Checks.Check(activeToast.Kind=="error" && activeToast.DurationMs==6000 && toastQueue.Count==1,"error (6s) preempts done and queues it");
+        EnqueueToast("n3","s1","limit","额度预警","剩余 12%",72.2);
+        Checks.Check(toastQueue.Count==1 && toastQueue[0].Kind=="limit" && toastQueue[0].DurationMs==4000,"same-session replaces queued toast and limit lasts 4s");
+        activeToast.Paused=true;double beforePause=activeToast.RemainingMs;TickToasts(72.5,500);
+        Checks.Check(activeToast.RemainingMs==beforePause,"hover pauses toast countdown");
+        Present(72.5,false);
+        Checks.Check(!ui.expanded && ui.activeToast!=null && ui.CardWidth==384,"grown toast renders compact-plus notification without full list");
+        VerifyWholeWindowDpi("grown-toast");
+        var bmpGrown=CaptureWholeWindow(1.25);
+        activeToast=null;toastQueue.Clear();
+        // 6-row one-line & 8-row More previews (clean MonitorState for each)
+        state=new MonitorState();
+        var sixJobs=Enumerable.Range(0,6).Select(i=>{var j=Demo(i==0?1:0);j.sessionId="six"+i;j.agentId=agents4[i%4];j.model=models4[i%4];j.startedAt=nowMs-(i+1)*60000;j.plan=new Plan{done=(i%4)+1,total=5};return j;}).ToArray();
+        state.Next(Checks.Frame(true,sixJobs),73,options);hover=true;Present(73,false);
+        Checks.Check(ui.VisibleRowCount==6 && ui.OverflowCount==0,"6 sessions use compact single-line rows without overflow");
+        VerifyWholeWindowDpi("open-6-rows");
+        var bmpOpen6=CaptureWholeWindow(1.25);
+        state=new MonitorState();
+        var eightJobs=Enumerable.Range(0,8).Select(i=>{var j=Demo(i==0?1:0);j.sessionId="eight"+i;j.agentId=agents4[i%4];j.model=models4[i%4];j.startedAt=nowMs-(i+1)*60000;j.plan=new Plan{done=(i%4)+1,total=6};return j;}).ToArray();
+        state.Next(Checks.Frame(true,eightJobs),74,options);hover=true;Present(74,false);
+        Checks.Check(ui.VisibleRowCount==6 && ui.OverflowCount==2,"8 sessions show 6 compact rows plus 2 overflow");
+        VerifyWholeWindowDpi("open-8-rows");
+        var bmpOpen8=CaptureWholeWindow(1.25);
+        // Quiet inline whisper when already open (no popup hijack!)
+        EnqueueToast("n4","s9","done","静默完成","",74.5);
+        Checks.Check(activeToast==null && ui.inlineWhisperText!=null && ui.inlineWhisperText.Contains("静默完成"),
+            "open panel receives quiet inline whisper without popup disturbance");
+        ui.inlineWhisperText=null;
+        // 5-minute TTL accepted; >5-minute TTL rejected; auto-open single card!
+        long now=PulseBridge.UtcNowMs;
+        string longCmd="powershell.exe -NoProfile -Command \"Get-ChildItem -Recurse | Where-Object { $_.Length -gt 1024 } | Select-Object FullName, Length, LastWriteTime; Write-Output '"+new string('x',240)+"'\"";
+        var cards=new object[]{
+            new {id="req-alpha-001",title="本地脚本执行",tool="Shell",command=longCmd,paths=new[]{@"C:\work\a.ps1",@"C:\work\b.ps1"},expires=now+299000,token="tok1"},
+            new {id="req-beta-002",title="构建检查",tool="Bash",command="npm run build --verbose",paths=new string[0],expires=now+180000,token="tok2"},
+            new {id="req-too-long",title="超时限",tool="Shell",command="echo bad",paths=new string[0],expires=now+305000,token="tok3"}
+        };
+        BridgeSync(link,secret,cards,0);
+        Checks.Check(link.PendingCount==2 && link.FindCard("tok1")!=null && link.FindCard("tok2")!=null && link.FindCard("tok3")==null,
+            "5m TTL accepted and >5m TTL rejected");
+        CheckAutoOpenApprovals();
+        Checks.Check(Present(75,false) && ui.approvalOpen && openerMode==OpenerMode.Request && ui.approvalCount==2 && ui.CardWidth==424 &&
+            ui.HitApprovalButton(new Point(ui.ApprovalButtonRect.X+20,ui.ApprovalButtonRect.Y+12)),
+            "approval auto-expands single card with remaining count and active orange toggle");
+        string drawerText=CollectText(approvalHost);
+        Checks.Check(drawerText.Contains("请核对来源和命令") && !drawerText.Contains("无会话 ID") && !drawerText.Contains("execute") &&
+            drawerText.Contains("1 / 2 条") && drawerText.Contains("req-alpha-001") &&
+            !drawerText.Contains("req-beta-002") && drawerText.Contains("Shell") && drawerText.Contains(@"C:\work\a.ps1") &&
+            drawerText.Contains(new string('x',240)),
+            "single-card approval shows safety reminder, current request details only, and remaining count");
+        VerifyWholeWindowDpi("single-card-approval");
+        // Keyboard Enter/Space strictly blocked on approval!
+        Checks.Check(HandleKey(System.Windows.Input.Key.Enter) && HandleKey(System.Windows.Input.Key.Space) && link.PendingCount==2,
+            "keyboard Enter and Space cannot approve or deny");
+        var bmpApproval=CaptureWholeWindow(1.25);
+        var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmpApproval));
+        using(var fs=File.Create("approval-preview.png"))enc.Save(fs);
+        // Anti-misclick arming guard rejects immediate click.
+        Checks.Check(!CompleteApproval(link,"tok1","req-alpha-001","allow_once",approvalArmedAt+50) && approvalOpen,
+            "anti-misclick guard blocks immediate press");
+        // Mismatched id rejected.
+        Checks.Check(!CompleteApproval(link,"tok1","wrong-id","allow_once",approvalArmedAt+500),
+            "mismatched request id rejected");
+        // Real decision enters settle beat, clears details, then advances to card #2!
+        var snapshotTexts=liveDetailTexts.ToArray();
+        Checks.Check(CompleteApproval(link,"tok1","req-alpha-001","allow_once",approvalArmedAt+500) &&
+            settleDecision=="allow_once" && snapshotTexts.All(tb=>tb.Text==""),
+            "capsule decision enters feedback beat and immediately clears card details");
+        Checks.Check(!link.Choose("tok1","allow_once") && !link.Choose("tok2","deny"),
+            "one-shot decision blocks replay and concurrent overwrite");
+        // Host sync 1 + sync 2 acks tok1, leaving tok2 -> AdvanceSettle switches to tok2!
+        BridgeSync(link,secret,cards,0);
+        BridgeSync(link,secret,new object[]{
+            new {id="req-beta-002",title="构建检查",tool="Bash",command="npm run build --verbose",paths=new string[0],expires=PulseBridge.UtcNowMs+180000,token="tok2"}
+        },0,new {token="tok1",ok=true});
+        Checks.Check(link.Status=="Kettu 已接收决定" && link.PendingCount==1,"host ack updates status and keeps remaining card");
+        AdvanceSettleIfDue(settleUntil+0.1);
+        Present(76,false);
+        Checks.Check(approvalOpen && CollectText(approvalHost).Contains("req-beta-002"),"settle beat advances to next pending approval card");
+        var viewedTexts=liveDetailTexts.ToArray();
+        // Sync empty cards (expired/removed) while panel is open -> clears details and shows expired notice.
+        BridgeSync(link,secret,new object[0],0);
+        Present(77,false);
+        string expiredText=CollectText(approvalHost);
+        Checks.Check(approvalOpen && approvalExpired && viewedTexts.All(tb=>tb.Text=="" && tb.Inlines.Count==0) &&
+            !expiredText.Contains("req-beta-002") && !expiredText.Contains("无会话") && expiredText.Contains("已过期，返回 Kettu 处理") && expiredText.Contains("打开 Kettu"),
+            "expiry clears details and shows expired notice with open Kettu action");
+        VerifyWholeWindowDpi("expired-approval");
+        var bmpExpired=CaptureWholeWindow(1.25);
+        // Compact preview (clean running pill, 34px tall)
+        state=new MonitorState();
+        var compactJob=Demo(0);compactJob.sessionId="compact-1";compactJob.agentId="claude";compactJob.model="claude-sonnet-4";compactJob.plan=new Plan{done=3,total=5};
+        state.Next(Checks.Frame(true,compactJob),80,options);
+        CloseApproval(false);hover=false;openerMode=OpenerMode.None;hoverUntil=0;listUntil=0;
+        Present(80,false);
+        Checks.Check(!ui.expanded && ui.CardHeight<=36,"compact pill renders single compact bar");
+        VerifyWholeWindowDpi("compact-pill");
+        var bmpCompact=CaptureWholeWindow(1.25);
+        // Composite real whole-window (Viewbox+root+ui+approvalHost @ 125% DPI) multi-state showcase (v3-wpf-states.png)
+        var labelBrush=new SolidColorBrush(Color.FromRgb(148,163,184));
+        var labelFace=new Typeface(new FontFamily("Microsoft YaHei UI, Segoe UI"),FontStyles.Normal,FontWeights.Medium,FontStretches.Normal);
+        var leftItems=new[]{
+            Tuple.Create("1. 收起态（优先摘要）",bmpCompact),
+            Tuple.Create("2. 单会话展开（去页脚 / 去重复计数 / 无 0 审批徽章）",bmpSingleRun),
+            Tuple.Create("3. 临时通知扩展（错误 6s + 队列 / 悬停暂停）",bmpGrown),
+            Tuple.Create("4. 展开态 · 1–4 会话（双行 + 进度条 + 键盘选中）",bmpOpen4),
+            Tuple.Create("5. 展开态 · 5–6 会话（紧凑单行）",bmpOpen6),
+            Tuple.Create("6. 展开态 · 7+ 会话（6 行 + 更多入口）",bmpOpen8)
+        };
+        var rightItems=new[]{
+            Tuple.Create("7. 右键备用零项审批（紧凑无越界 / 无开发术语）",bmpEmptyApproval),
+            Tuple.Create("8. 独立单卡审批（自动展开 / 安全提示 / 长命令不越界）",bmpApproval),
+            Tuple.Create("9. 审批过期态（清空详情 + 返回 Kettu 处理）",bmpExpired)
+        };
+        double leftH=20;foreach(var it in leftItems)leftH+=18+it.Item2.PixelHeight/2.0+18;
+        double rightH=20;foreach(var it in rightItems)rightH+=18+it.Item2.PixelHeight/2.0+18;
+        int sheetW=944,sheetH=(int)Math.Ceiling(Math.Max(leftH,rightH)+16);
+        var sheet=new DrawingVisual();
+        using(var dc=sheet.RenderOpen()){
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(16,19,28)),null,new Rect(0,0,sheetW,sheetH));
+            Action<Tuple<string,RenderTargetBitmap>[],double> drawCol=(items,x)=>{
+                double y=20;
+                foreach(var it in items){
+                    var ft=new FormattedText(it.Item1,System.Globalization.CultureInfo.CurrentCulture,FlowDirection.LeftToRight,labelFace,11,labelBrush,1.0);
+                    dc.DrawText(ft,new Point(x+2,y));
+                    y+=18;
+                    double w=it.Item2.PixelWidth/2.0,h=it.Item2.PixelHeight/2.0;
+                    dc.DrawImage(it.Item2,new Rect(x,y,w,h));
+                    y+=h+18;
+                }
+            };
+            drawCol(leftItems,24);
+            drawCol(rightItems,484);
+        }
+        var sheetBmp=new RenderTargetBitmap(sheetW*2,sheetH*2,192,192,PixelFormats.Pbgra32);
+        sheetBmp.Render(sheet);
+        var sEnc=new PngBitmapEncoder();sEnc.Frames.Add(BitmapFrame.Create(sheetBmp));
+        using(var fs=File.Create("v3-wpf-states.png"))sEnc.Save(fs);
+        Checks.Check(new FileInfo("v3-wpf-states.png").Length>8192,"v3 WPF whole-window multi-state preview rendered");
+        bridge=ui.bridge=null;pairedId=null;titlesItem.Checked=false;hover=false;
     }
 }

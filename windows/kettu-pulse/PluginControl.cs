@@ -52,6 +52,8 @@ sealed class PluginControl {
 
     internal sealed class Options {
         public string Id;
+        public bool LocalEndpoint, BareLocalEndpoint, Preview;
+        public string EndpointFingerprint, ClientFingerprint;
         public bool OnlyAlerts, Bottom, HideFullscreen, Sound;
         public bool HoverExpand=true, HideIdle=true, NotifyEnd=true, NotifyWaiting=true;
         public bool ShowModel=true, ShowDuration=true, ShowPlan=true, ShowSessions=true, ShowSource=true;
@@ -69,6 +71,27 @@ sealed class PluginControl {
         if (!values.ContainsKey(key)) return fallback;
         if (!(values[key] is bool)) throw new InvalidDataException();
         return (bool)values[key];
+    }
+
+    static readonly Regex AutoEndpointPattern = new Regex(@"\Ahttp://127\.0\.0\.1:49371/p/([0-9a-f]{32})/?\z", RegexOptions.CultureInvariant);
+    static readonly Regex ClientFpPattern = new Regex(@"(?:^|\s)id:([0-9a-f]{32})(?:\s|$)", RegexOptions.CultureInvariant);
+    static string ParseEndpointFingerprint(object raw) {
+        var s = raw as string;
+        if (s == null) return null;
+        var m = AutoEndpointPattern.Match(s.Trim());
+        return m.Success ? m.Groups[1].Value : null;
+    }
+    static bool IsBareLocalEndpoint(object raw) {
+        var s = raw as string;
+        if (s == null) return false;
+        s = s.Trim();
+        return s == PulseBridge.Origin || s == PulseBridge.Origin + "/";
+    }
+    static string ParseClientFingerprint(object raw) {
+        var s = raw as string;
+        if (s == null) return null;
+        var m = ClientFpPattern.Match(s);
+        return m.Success ? m.Groups[1].Value : null;
     }
 
     static string Choice(Map values, string key, params string[] choices) {
@@ -127,8 +150,15 @@ sealed class PluginControl {
                    !Object.Equals(Field(record, "development"), false) ||
                    Field(record, "revision") as string != Version ||
                    Field(contents, "version") as string != Version) return null;
+        string endpointFp = ParseEndpointFingerprint(Field(values, "endpoint"));
+        bool bareLocal = IsBareLocalEndpoint(Field(values, "endpoint"));
         return new Options {
-            Id=id, OnlyAlerts=Flag(values,"onlyAlerts"), Bottom=Flag(values,"bottom"),
+            Id=id, Preview=Flag(values,"preview"),
+            BareLocalEndpoint=bareLocal,
+            EndpointFingerprint=endpointFp,
+            ClientFingerprint=ParseClientFingerprint(Field(record, "status")),
+            LocalEndpoint=bareLocal || endpointFp!=null,
+            OnlyAlerts=Flag(values,"onlyAlerts"), Bottom=Flag(values,"bottom"),
             Style=Choice(values,"style","pill","notch"), Size=Choice(values,"size","normal","small","large"),
             Opacity=int.Parse(Choice(values,"opacity","100","85","70")),
             Align=Choice(values,"align","center","left","right"),

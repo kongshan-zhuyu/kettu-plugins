@@ -1,19 +1,17 @@
-# Kettu Pulse 1.1.3
+# Kettu Pulse 1.2.0
 
-在 Windows 灵动岛查看 Kettu 正在做什么、计划走到哪一步、是否需要你确认。将鼠标停在悬浮条上可展开多个会话。点击悬浮条返回 Kettu，审批仍由你在原会话中完成。
+在 Windows 桌面查看 Kettu 多会话进度、待处理请求和结束提醒。悬停展开，点击「Kettu ↗」返回主窗口。
 
-**[下载 KettuPulse.exe · Windows x64](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.1.3/KettuPulse.exe)** · [便携 ZIP](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.1.3/KettuPulse-1.1.3-windows-x64.zip) · [下载 SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.1.3/SHA256SUMS.txt) · [1.1.3 发布页与社区绑定信息](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.1.3) · [仓库](https://github.com/kongshan-zhuyu/kettu-plugins) · [English setup](#english-setup)
+**请分别安装插件和 Windows 程序。** 市场插件包含设置与脚本，不含 EXE。社区版必须两端同版。若市场仍显示 1.1.3 或新版尚在审核，请保留原配套版本。GitHub 发布不代表社区已上线。
 
-> Kettu 市场只提供 19 项设置，不能分发、启动、更新或移除 EXE。请手动下载并运行同版本的 Windows 伴随程序。**已有用户请沿用原来源，将插件和 EXE 都更新到 1.1.3**，详见[更新与回退](#更新与回退)。不要重复安装。
+**[下载 KettuPulse.exe · Windows x64](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.2.0/KettuPulse.exe)** · [便携 ZIP](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.2.0/KettuPulse-1.2.0-windows-x64.zip) · [下载 SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.2.0/SHA256SUMS.txt) · [1.2.0 发布页与社区绑定信息](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.2.0) · [仓库](https://github.com/kongshan-zhuyu/kettu-plugins) · [English setup](#english-setup)
 
-**1.1.3 新增反馈入口。** 右键灵动岛或托盘图标，选择「[问题反馈与建议](https://github.com/kongshan-zhuyu/kettu-plugins/issues/new/choose)」，即可在 GitHub 上提交 Bug、功能建议或使用体验。
+## 选择使用方式
 
-<details>
-<summary>查看安装示意图（以 1.1.2 为例）</summary>
+- **只看进度**。保留本机连接地址为空，使用只读快照。审批请回原会话处理。安装 1.2.0 仍需审阅脚本权限。
+- **开启增强功能**。首次需从托盘复制地址并在插件设置中保存。连接后可查看本机会话结束原因，按需开启回复预览和命令审批。已有手动配对请保留原地址和密钥。
 
-![社区安装示意图。先启用设置插件，再校验和启动程序，最后绑定社区来源。图中会话均为模拟数据。](https://raw.githubusercontent.com/kongshan-zhuyu/kettu-plugins/kettu-pulse-v1.1.3/pulse-guide.png)
-
-</details>
+![模拟会话和命令审批，全部为虚构数据](https://raw.githubusercontent.com/kongshan-zhuyu/kettu-plugins/kettu-pulse-v1.2.0/pulse-guide.png)
 
 ## 区分多个会话
 
@@ -21,7 +19,7 @@
 
 | 运行、待处理与结束提醒 | 展开后显示本机会话标题 |
 | --- | --- |
-| ![模拟进度和审批请求](https://raw.githubusercontent.com/kongshan-zhuyu/kettu-plugins/kettu-pulse-v1.1.3/windows/kettu-pulse/preview.png) | ![模拟的会话编号和虚构标题](https://raw.githubusercontent.com/kongshan-zhuyu/kettu-plugins/kettu-pulse-v1.1.3/windows/kettu-pulse/title-preview.png) |
+| ![模拟进度和审批请求](https://raw.githubusercontent.com/kongshan-zhuyu/kettu-plugins/kettu-pulse-v1.2.0/windows/kettu-pulse/preview.png) | ![模拟的会话编号和虚构标题](https://raw.githubusercontent.com/kongshan-zhuyu/kettu-plugins/kettu-pulse-v1.2.0/windows/kettu-pulse/title-preview.png) |
 
 ## 首次安装
 
@@ -31,12 +29,12 @@
 
 ### 1. 选择一个插件来源
 
-- **社区市场**。先打开上方作者的 1.1.3 发布页，找到以 `kettu:` 开头、以 `/kettu-pulse` 结尾的绑定行。核对发布者与条目标识，在 Kettu 市场安装并启用对应的 Kettu Pulse 1.1.3。若仍在审核、缺少绑定行或信息不符，请等待或选择下方 GitHub 方式。不要仅凭名称或图标安装。
+- **社区市场**（条目 seipiiwuhs，发布者与插件 @kongshan-zhuyu/kettu-pulse）。先打开上方作者的 1.2.0 发布页，找到以 `kettu:` 开头、以 `/kettu-pulse` 结尾的绑定行。核对发布者与条目标识，在 Kettu 市场安装并启用对应的 Kettu Pulse 1.2.0。若仍在审核、缺少绑定行或信息不符，请等待或选择下方 GitHub 方式。不要仅凭名称或图标安装。
 - **GitHub**。在 Kettu 市场通过 GitHub 导入[作者的插件目录](https://github.com/kongshan-zhuyu/kettu-plugins/tree/main/plugins/kettu-pulse)，核对版本后启用。只导入该目录。使用此来源可以跳过第 3 步。
 
 ### 2. 校验并手动启动
 
-下载上方的 EXE 或便携 ZIP，再将 `SHA256SUMS.txt` 放到同一目录。若选择 ZIP，请先运行 `Get-FileHash -Algorithm SHA256 -LiteralPath .\KettuPulse-1.1.3-windows-x64.zip`，与校验文件中 ZIP 对应的值核对。相符后再解压，将校验文件放到解压出的 EXE 旁。确认发布仓库为 `kongshan-zhuyu/kettu-plugins`，标签为 `kettu-pulse-v1.1.3`。在下载目录打开 PowerShell，运行以下只读命令。
+下载上方的 EXE 或便携 ZIP，再将 `SHA256SUMS.txt` 放到同一目录。若选择 ZIP，请先运行 `Get-FileHash -Algorithm SHA256 -LiteralPath .\KettuPulse-1.2.0-windows-x64.zip`，与校验文件中 ZIP 对应的值核对。相符后再解压，将校验文件放到解压出的 EXE 旁。确认发布仓库为 `kongshan-zhuyu/kettu-plugins`，标签为 `kettu-pulse-v1.2.0`。在下载目录打开 PowerShell，运行以下只读命令。
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\KettuPulse.exe | Select-Object -ExpandProperty Hash
@@ -44,19 +42,19 @@ Get-Content -LiteralPath .\SHA256SUMS.txt
 Get-AuthenticodeSignature -FilePath .\KettuPulse.exe | Select-Object -ExpandProperty Status
 ```
 
-第一行输出的 64 位十六进制值应与校验文件中 `KettuPulse.exe` 对应的 SHA256 完全相同，大小写不影响结果。**本项目构建的 EXE 未加 Windows 数字签名**（`NotSigned`），系统可能提示发布者未知。校验值只能验证文件一致性，不能证明发布者身份。来源存疑、校验不符或系统阻止运行时请停止，勿关闭安全防护。也可[审阅源码并自行编译](https://github.com/kongshan-zhuyu/kettu-plugins/tree/kettu-pulse-v1.1.3/windows/kettu-pulse)。
+第一行输出的 64 位十六进制值应与校验文件中 `KettuPulse.exe` 对应的 SHA256 完全相同，大小写不影响结果。**本项目构建的 EXE 未加 Windows 数字签名**（`NotSigned`），系统可能提示发布者未知。校验值只能验证文件一致性，不能证明发布者身份。来源存疑、校验不符或系统阻止运行时请停止，勿关闭安全防护。也可[审阅源码并自行编译](https://github.com/kongshan-zhuyu/kettu-plugins/tree/kettu-pulse-v1.2.0/windows/kettu-pulse)。
 
 将校验通过的文件放入固定目录，例如在资源管理器地址栏输入 `%LOCALAPPDATA%\Programs`，新建 `KettuPulse` 文件夹并把 EXE 放进去。双击启动，无需管理员权限。在任务栏通知区域找到 Kettu Pulse，必要时展开隐藏图标。
 
 ### 3. 绑定社区来源
 
-首次使用社区版需要这一步。升级后原绑定仍有效时，核对无误即可跳过。**只从上方作者的 1.1.3 发布页复制完整绑定行**，保留条目标识与发布者之间的空格。不要使用评论里的内容、示例值或其他同名插件提供的信息。
+首次使用社区版需要这一步。升级后原绑定仍有效时，核对无误即可跳过。**只从上方作者的 1.2.0 发布页复制完整绑定行**，保留条目标识与发布者之间的空格。不要使用评论里的内容、示例值或其他同名插件提供的信息。
 
 1. 右键托盘图标，选择「绑定社区来源…」。
 2. 粘贴整行，点击「核对来源」。
 3. 将确认框中的条目和发布者与发布页逐字核对。完全一致时选择「是」保存。
 
-程序在本机核对社区条目标识、安装记录、发布者、插件名、启用状态和版本。社区插件和 EXE 必须同为 1.1.3，版本不匹配时暂停显示。需要换来源时，先在托盘选择「解绑社区来源」，再移除旧来源。不要编辑 Kettu 状态文件。
+程序在本机核对社区条目标识、安装记录、发布者、插件名、启用状态和版本。社区插件和 EXE 必须同为 1.2.0，版本不匹配时暂停显示。需要换来源时，先在托盘选择「解绑社区来源」，再移除旧来源。不要编辑 Kettu 状态文件。
 
 ### 4. 验证悬浮条
 
@@ -68,16 +66,38 @@ Get-AuthenticodeSignature -FilePath .\KettuPulse.exe | Select-Object -ExpandProp
 | 演示正常，平时不显示 | 确认 Kettu 正在运行且有活动会话，检查「空闲时隐藏」「仅在待处理或结束时显示」及全屏隐藏设置。 |
 | 提示本轮结束，但任务未成功 | 在线主机的活动列表不再包含该会话就可能触发提醒，取消、报错或归档也可能触发。回到原会话核实结果。 |
 
-## 让悬浮条适合你的桌面
+## 外观和提醒
 
-- **外观与位置**。默认在主屏顶部居中显示标准药丸。可选贴顶刘海、三种尺寸、100% / 85% / 70% 不透明度，靠左、居中或靠右，也可跟随指针或前台窗口所在屏幕。底部始终显示药丸。
-- **展开与隐藏**。默认悬停展开，自动收起时间可选 3、6（默认）或 10 秒。关闭悬停后仍能从托盘选择「展开当前会话」。启用全屏隐藏后，覆盖所在屏幕的全屏窗口会让悬浮条隐藏并静音。
-- **提醒**。待处理与本轮结束提醒默认开启，声音默认关闭。待处理请求优先展开，收起后仍有简短提示。部分工作流只提供待处理总数。点击可返回 Kettu，不能自动定位会话或代为批准。
-- **会话信息**。模型、估算时长、计划计数、本机或远程来源、多会话列表均可单独关闭。时长可能包含等待时间，无法据此判断工具是否卡住。投屏前建议按需隐藏这些信息。
+在市场设置中选择药丸或贴顶刘海，调整尺寸、透明度、位置和显示器。靠底部时始终显示药丸。关闭悬停展开后可从托盘选择「展开当前会话」。声音默认关闭，启用全屏隐藏后全屏时隐藏并静音。估算时长可能包含等待时间。
+
+## 首次连接与旧配对
+
+社区来源绑定用于核对安装来源。本机连接用于增强功能，两者分开设置。增强功能按 Kettu 0.1.83 的 API 1 设计，宿主升级后可能需要重新验证。
+
+1. 新用户右键托盘，选「复制本机连接地址（自动认证）」。在插件设置中粘贴完整地址并保存，旧版密钥留空。地址以 http://127.0.0.1:49371/p/ 开头，末尾带本机公钥指纹。请勿套用别人的地址。
+2. 会话事件或频道通知会唤醒脚本。查看托盘菜单的连接状态。首次保存后由双方在后台认证和重连。未连通时仍可看快照。
+3. 已手动配对的用户继续使用原来的 http://127.0.0.1:49371 和原密钥。旧配对优先，验证失败不会自动切换模式。不要混用带指纹的地址和旧密钥。选择「移除本机配对…」后需主动重新启用，停用增强功能时也请清空插件连接设置。
+
+## 预览、通知与命令审批
+
+- 在托盘开启「展开时显示本机会话标题」，再按需开启插件的脱敏回复预览。展开时仅匹配可见本机会话和最近 20 个摘要，最多显示 64 个 UTF-16 单元。过滤可能遗漏敏感信息，自动展开也会显示内容。投屏前关闭标题。
+- 完成、额度预警和错误通知分别显示 2、4、6 秒，悬停暂停。额度预警需要将 planLimits 通知路由到 Windows Pulse。
+- 审批需要开启标题、授予 requests.answer，并在 Kettu 将权限通知发往 Windows Pulse 频道。仅接收连接期间到达的普通 execute 请求，最多 8 条，每条有效 5 分钟。新请求自动展开，顶栏有待审批时显示入口，右键菜单随时可查。
+- **通知没有会话 ID，不能按附近的会话行判断来源。** 请核对请求编号、工具、路径和完整命令。命令可能包含隐私。只有用鼠标在同一请求按钮上按下并松开才会转达「允许一次」或「拒绝」。换卡后有 300 毫秒防误触，Enter 和空格不能批准。
+- 重复、缺失、疑似截断、多行或超限的请求请回原会话处理。断连、过期或关闭标题会清除详情。宿主最终决定能否受理，结果不明时回 Kettu 核实，不自动补发。演示通知不会验证真实审批。
 
 ## 权限与隐私
 
-市场包没有脚本、服务或额外权限。EXE 以当前用户权限运行，检查本机 Kettu 进程、窗口及显示器信息，以只读方式访问 Kettu 状态目录。
+| 脚本权限 | 用途 |
+| --- | --- |
+| sessions.summary | 匹配本机会话与事件 |
+| sessions.content | 读取可选回复预览。即使关闭预览，宿主仍可能向脚本提供通知正文和工具标题 |
+| network.custom | 向本机固定回环端口发送 HTTP 请求 |
+| requests.answer | 转达本人对符合条件的命令请求作出的决定 |
+
+自动认证使用 X25519 双向认证和 HMAC-SHA256。桌面私钥由 Windows DPAPI 按当前用户保护，临时会话密钥仅存内存。回环 HTTP 内容未加密，无法防范本机高权限监听或同用户进程篡改。反馈问题时请勿附带密钥、状态文件或真实审批截图。
+
+EXE 以当前用户权限运行，检查本机 Kettu 进程、窗口及显示器信息，以只读方式访问 Kettu 状态目录。
 
 | 文件 | 用途 |
 | --- | --- |
@@ -90,8 +110,8 @@ Get-AuthenticodeSignature -FilePath .\KettuPulse.exe | Select-Object -ExpandProp
 ## 更新与回退
 
 1. 记下设置。若要移动程序，先取消登录自启。在托盘选择「退出 Kettu Pulse」，备份旧 EXE 和校验信息。
-2. 沿用原来源将插件更新到 1.1.3。若社区版仍显示旧版本，请等待 1.1.3 上架，先保留原配套版本。已有 GitHub 用户保留原条目，旧本地安装沿用 `%LOCALAPPDATA%\Programs\KettuPulse\plugin`。1.0.0 的底部显示和仅提醒选项仍可用，未设置的选项采用默认值。
-3. 从 1.1.3 发布页下载同版本 EXE，按上方步骤校验，替换原文件并启动。社区用户按新版发布说明核对绑定。演示正常后再按需开启自启。
+2. 审阅新增脚本和四项权限后，沿用原来源将插件更新到 1.2.0。若社区版仍显示旧版本，请等待 1.2.0 上架，先保留原配套版本。已有 GitHub 用户保留原条目，旧本地安装沿用 `%LOCALAPPDATA%\Programs\KettuPulse\plugin`。1.0.0 的底部显示和仅提醒选项仍可用，未设置的选项采用默认值。
+3. 从 1.2.0 发布页下载同版本 EXE，按上方步骤校验，替换原文件并启动。社区用户按新版发布说明核对绑定。演示正常后再按需开启自启。
 4. 如需回退，先退出程序并停用插件。仅在原来源能恢复匹配的插件版本时，还原该版本与校验过的 EXE 备份，再启用并演示。1.1.0 及更早的 EXE 不支持社区绑定，无法配对时请保持停用。
 
 ## 退出与卸载
@@ -100,19 +120,17 @@ Get-AuthenticodeSignature -FilePath .\KettuPulse.exe | Select-Object -ExpandProp
 
 ## English setup
 
-Kettu Pulse runs on Windows 10 (1703+) or Windows 11, x64, with .NET Framework 4.8 and Kettu. The Marketplace supplies 19 settings. Download the Windows app separately.
+Install the plugin and Windows companion separately. Review the new script permissions. Leave the endpoint blank for snapshots or save the complete tray URL once for automatic authentication. Keep existing manual credentials unchanged. Only explicitly routed, supported commands can be answered by mouse. Verify uncertain results in Kettu.
 
-**Upgrading from an earlier version?** Quit Pulse from the tray, back up your EXE and keep the original plugin source. Update both the plugin and the EXE to 1.1.3. A community version mismatch pauses the display. If the update is still under review, keep the previous matching pair.
+**Upgrading from an earlier version?** Quit Pulse from the tray, back up your EXE and keep the original plugin source. Update both the plugin and the EXE to 1.2.0. A community version mismatch pauses the display. If the update is still under review, keep the previous matching pair.
 
-1. Install and enable **one** copy. Match the community listing and publisher against the [1.1.3 release](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.1.3) or import the [GitHub plugin directory](https://github.com/kongshan-zhuyu/kettu-plugins/tree/main/plugins/kettu-pulse). Avoid installing both.
-2. Download [KettuPulse.exe](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.1.3/KettuPulse.exe) and [SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.1.3/SHA256SUMS.txt). Use the PowerShell commands above to compare the SHA-256 hash with the entry for that exact file. For the [portable ZIP](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.1.3/KettuPulse-1.1.3-windows-x64.zip), verify the ZIP before extracting it, then check the EXE. The EXE is unsigned. Stop if the source is uncertain, a hash differs or Windows blocks execution. Run the verified EXE manually.
+1. Install and enable **one** copy. Match the community listing and publisher against the [1.2.0 release](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.2.0) or import the [GitHub plugin directory](https://github.com/kongshan-zhuyu/kettu-plugins/tree/main/plugins/kettu-pulse). Avoid installing both.
+2. Download [KettuPulse.exe](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.2.0/KettuPulse.exe) and [SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.2.0/SHA256SUMS.txt). Use the PowerShell commands above to compare the SHA-256 hash with the entry for that exact file. For the [portable ZIP](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.2.0/KettuPulse-1.2.0-windows-x64.zip), verify the ZIP before extracting it, then check the EXE. The EXE is unsigned. Stop if the source is uncertain, a hash differs or Windows blocks execution. Run the verified EXE manually.
 3. For a first community install, copy the full line starting with `kettu:` from the release body. Right-click the tray icon, select “绑定社区来源…”, paste the line and click “核对来源”. Confirm only if the listing and publisher match. GitHub installs need no binding. Keep a valid existing binding.
 4. With Kettu running, select “演示通知（9 秒）” in the tray to test the display. Hover for plan progress and click to return to Kettu. Open the original session to respond to approval requests manually.
 
 Right-click the island or tray icon and select “问题反馈与建议” to [report a bug, suggest a feature or share feedback](https://github.com/kongshan-zhuyu/kettu-plugins/issues/new/choose).
 
-Stable numbers distinguish active sessions. To show titles when expanded, enable “展开时显示本机会话标题” in the tray. The default is off. Remote sessions and missing titles fall back to agent names. Pulse reads titles locally, clears the cache on collapse or disable, and never saves or uploads titles. Turn this option off before sharing your screen. The previews above use fictional data.
-
 ## 许可
 
-[MIT 许可证](https://github.com/kongshan-zhuyu/kettu-plugins/blob/kettu-pulse-v1.1.3/plugins/kettu-pulse/LICENSE)适用于本项目的自有内容。Kettu Pulse 是独立社区项目，未捆绑 Kettu 官方 macOS 程序、代码或素材。
+[MIT 许可证](https://github.com/kongshan-zhuyu/kettu-plugins/blob/kettu-pulse-v1.2.0/plugins/kettu-pulse/LICENSE)适用于本项目的自有内容。Kettu Pulse 是独立社区项目，未捆绑 Kettu 官方 macOS 程序、代码或素材。
