@@ -321,14 +321,15 @@ partial class Pulse {
             ExpireApproval();
             return false;
         }
-        if(!link.Choose(token,decision)){
+        var receipt=new PulseBridge.DecisionReceipt();
+        if(!link.Choose(token,decision,receipt)){
             ExpireApproval();
             return false;
         }
         // A decision is not an acknowledgement. Do not show a success or details frame.
         // Another card may open only when the bridge can accept its independent decision.
         autoShownTokens.Clear();
-        state.AfterDecision(nowMs);
+        state.AfterDecision(nowMs,receipt);
         hover=false;
         requireLeaveBeforeHover=true;
         CloseApproval(explicitPinned);

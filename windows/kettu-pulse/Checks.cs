@@ -1511,6 +1511,8 @@ partial class Pulse {
             "mismatched request id rejected");
         // A click must not reveal stale progress before an independent next request is actionable.
         ui.appearance.Mode=PulseMode.Minimal;
+        state=new MonitorState();
+        state.Next(Checks.Frame(true,Demo(0)),75.15,options);
         state.expandUntil=100;
         pointerInside=hover=true;
         var snapshotTexts=liveDetailTexts.ToArray();
@@ -1524,6 +1526,11 @@ partial class Pulse {
         CheckAutoOpenApprovals();
         Checks.Check(Present(75.7,false) && ui.MinimalBar && !hover && !approvalOpen && requireLeaveBeforeHover,
             "stationary pointer and awaiting acknowledgement cannot reopen details");
+        var pendingWait=Checks.Frame(true,Demo(1));
+        pendingWait.updatedAt=approvalArmedAt+700;
+        state.Next(pendingWait,75.71,options,approvalArmedAt+710);
+        Checks.Check(Present(75.71,false) && ui.MinimalBar && mousePassThrough && !approvalOpen,
+            "actual choice remains transparent during the first bridge round trip");
         // Host sync 1 + sync 2 acknowledge tok1, leaving tok2.
         BridgeSync(link,secret,cards,0);
         BridgeSync(link,secret,new object[]{
@@ -1592,17 +1599,38 @@ partial class Pulse {
         state.Next(Checks.Frame(true,Demo(1),unrelated),79.36,options);
         Checks.Check(Present(79.36,false) && ui.expanded,"unrelated permission still expands");
         state=new MonitorState();
-        var decisionTime=PulseBridge.UtcNowMs;
-        state.Next(Checks.Frame(true,Demo(0)),79.37,options);
-        state.AfterDecision(decisionTime);
-        var freshWait=Checks.Frame(true,Demo(1));freshWait.updatedAt=decisionTime+1;
-        state.Next(freshWait,79.38,options);
-        Checks.Check(Present(79.38,false) && ui.expanded,"newer same-turn permission inside four seconds is visible");
-        state.Next(Checks.Frame(true,Demo(0)),79.39,options);
-        state.AfterDecision(decisionTime);
-        var nextTurn=Demo(1);nextTurn.startedAt++;
-        state.Next(Checks.Frame(true,nextTurn),79.395,options);
-        Checks.Check(Present(79.395,false) && ui.expanded,"a different turn cannot inherit stale permission suppression");
+        const long decisionTime=1800000000000L;
+        var receipt=new PulseBridge.DecisionReceipt();
+        Action<Job,int,int> deliver=(entry,created,received)=>{
+            var frame=Checks.Frame(true,entry);
+            frame.updatedAt=decisionTime+created;
+            state.Next(frame,79.37+received/1000.0,options,decisionTime+received);
+        };
+        deliver(Demo(0),-100,-50);
+        state.AfterDecision(decisionTime,receipt);
+        deliver(Demo(0),100,150);
+        deliver(Demo(1),200,300);
+        Checks.Check(Present(79.67,false) && ui.MinimalBar && mousePassThrough && state.expandUntil==0,
+            "permission created after click but before host acknowledgement cannot intercept the mouse");
+        deliver(Demo(0),450,500);
+        receipt.Confirm(decisionTime+1000);
+        deliver(Demo(1),800,1250);
+        Checks.Check(Present(80.62,false) && ui.MinimalBar && mousePassThrough && state.expandUntil==0,
+            "in-flight permission delivered after confirmation stays compact");
+        deliver(Demo(0),1300,1400);
+        deliver(Demo(1),900,1450);
+        Checks.Check(Present(80.82,false) && ui.MinimalBar && mousePassThrough,
+            "out-of-order pre-ack snapshot after resume stays compact");
+        deliver(Demo(1),1500,1600);
+        Checks.Check(Present(80.97,false) && ui.expanded && !mousePassThrough,
+            "newer same-turn permission after confirmed resume inside four seconds is visible");
+        state=new MonitorState();
+        deliver(Demo(0),-100,-50);
+        state.AfterDecision(decisionTime,new PulseBridge.DecisionReceipt());
+        deliver(Demo(1),100,150);
+        var nextTurn=Demo(1);nextTurn.startedAt=decisionTime+200;
+        deliver(nextTurn,250,300);
+        Checks.Check(Present(79.67,false) && ui.expanded,"a different turn cannot inherit stale permission suppression");
         state=new MonitorState();
         var primaryJob=Demo(0);primaryJob.plan=new Plan{done=1,total=4};
         var otherJob=Demo(0);otherJob.sessionId="second";otherJob.plan=new Plan{done=4,total=5};

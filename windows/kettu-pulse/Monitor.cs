@@ -188,13 +188,16 @@ class MonitorState {
     public int Finished {get{return gone.Length;}}
     public double expandUntil;
     Job settledTurn;
-    long settledAt;
-    internal void AfterDecision(long nowMs){
+    long settledAt,resumedAt;
+    PulseBridge.DecisionReceipt receipt;
+    internal void AfterDecision(long nowMs,PulseBridge.DecisionReceipt decision=null){
+        receipt=decision;
+        resumedAt=0;
         expandUntil=0;
         // v1 cards have no session key. Only quiet one unambiguous local turn,
         // never infer an owner when multiple local sessions are present.
         var local=jobs.Where(j=>j.hostId=="local").Take(2).ToArray();
-        settledTurn=local.Length==1 && !local[0].Waiting?local[0]:null;
+        settledTurn=local.Length==1?local[0]:null;
         settledAt=nowMs;
     }
     public void Apply(Options o){
@@ -207,10 +210,10 @@ class MonitorState {
     }
 
     // True means one audible alert for this transition, never replay a saved snapshot at startup.
-    public bool Next(Snapshot s,double t,Options o){
+    public bool Next(Snapshot s,double t,Options o,long? observedAt=null){
         if(s==null || !s.Valid)return false;
         Apply(o);
-        long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long now=observedAt??DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var previous=jobs.ToDictionary(x=>x.Key);
         foreach(var row in s.activeSessions){
             // v1 can reuse the turn start when the request time is unavailable.
@@ -241,21 +244,32 @@ class MonitorState {
         int waitingRows=active.Count(x=>x.Waiting);
         int extra=s.summary.waiting-waitingRows;
         // A fallback timestamp can change on each update without a new request.
-        Job late=null;
+        Job late=null,fresh=null;
         if(settledTurn!=null){
-            var row=active.FirstOrDefault(x=>x.Key==settledTurn.Key && x.startedAt==settledTurn.startedAt);
-            // updatedAt is the snapshot creation time. Only a pre-decision
-            // permission frame can be identified as stale. A newer running
-            // frame also ends this guard before a second request in the turn.
-            if(row==null || now>settledAt+4000 || s.updatedAt>settledAt){
+            var row=active.FirstOrDefault(x=>x.Key==settledTurn.Key);
+            // updatedAt dates the snapshot, not the permission. Even a frame
+            // created after the click can describe the request still in flight.
+            long confirmed=receipt==null?0:receipt.ConfirmedAt;
+            // Keep the guard through the bridge's 5s acknowledgement timeout.
+            // After confirmation allow one extra poll for a delayed snapshot.
+            long until=confirmed>0?Math.Max(settledAt+4000,confirmed+1000):settledAt+5000;
+            if(row==null || now>until || row.startedAt!=settledTurn.startedAt ||
+                (row.Waiting && row.waitingKind!="permission")){
+                if(row!=null && row.NeedsAuthorization && row.startedAt>settledAt)fresh=row;
                 settledTurn=null;
-            }else if(row.Waiting){
-                if(row.waitingKind=="permission" && row.NeedsAuthorization)late=row;
-                settledTurn=null;
+                receipt=null;
+            }else if(!row.Waiting && row.status=="running" && confirmed>0 && s.updatedAt>confirmed){
+                resumedAt=Math.Max(resumedAt,s.updatedAt);
+            }else if(row.NeedsAuthorization){
+                if(resumedAt>0 && s.updatedAt>resumedAt){
+                    fresh=row;
+                    settledTurn=null;
+                    receipt=null;
+                }else late=row;
             }
         }
         bool ask=o.NotifyWaiting && (extra>Waiting-jobs.Count(x=>x.Waiting) || active.Any(x=>x!=late && x.Waiting &&
-            (!previous.ContainsKey(x.Key) || !previous[x.Key].Waiting || previous[x.Key].waitingKind!=x.waitingKind)));
+            (x==fresh || !previous.ContainsKey(x.Key) || !previous[x.Key].Waiting || previous[x.Key].waitingKind!=x.waitingKind)));
         if(ask)expandUntil=t+o.CollapseSeconds;
         if(s.summary.waiting==0)expandUntil=0;
 

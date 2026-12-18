@@ -137,7 +137,7 @@ sealed class PulseBridge {
     void Clear(){
         rows=new Row[0];cards=new Card[0];
         pendingNotices.Clear();
-        challenge=choice=awaiting=decision=helloKey=null;
+        challenge=choice=awaiting=decision=helloKey=null;receipt=null;
         activeSessionKey=pendingSessionKey=null;pendingSessionUntil=0;
         last=0;Message=null;
     }
@@ -212,11 +212,19 @@ sealed class PulseBridge {
             return Message ?? (manualMode?"本机已连接（旧配对）":"本机已连接");
         }}
     }
-    internal bool Choose(string token,string answer){
+    // One instance per click. A later choice cannot acknowledge an earlier turn.
+    internal sealed class DecisionReceipt {
+        long confirmed;
+        internal long ConfirmedAt {get{return Interlocked.Read(ref confirmed);}}
+        internal void Confirm(long at){Interlocked.CompareExchange(ref confirmed,at,0);}
+    }
+    DecisionReceipt receipt;
+    internal bool Choose(string token,string answer,DecisionReceipt target=null){
         lock(gate){
             if(!Live || !titles || awaiting!=null || String.IsNullOrEmpty(token) || (answer!="allow_once" && answer!="deny"))return false;
             var c=cards.FirstOrDefault(x=>x.token==token && x.expires>Now);
             if(c==null)return false;
+            receipt=target;
             choice=awaiting=token;decision=answer;clicked=Now;Message=null;
             return true;
         }
@@ -328,6 +336,8 @@ sealed class PulseBridge {
                 }
                 last=Now;
                 if(awaiting!=null && data.result!=null && data.result.token==awaiting){
+                    if(data.result.ok && receipt!=null)receipt.Confirm(last);
+                    receipt=null;
                     Message=data.result.ok?"Kettu 已接收决定":"转达失败，请回 Kettu 核实";
                     awaiting=null;
                 }
