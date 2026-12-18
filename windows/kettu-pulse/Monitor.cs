@@ -329,15 +329,15 @@ static class Desktop {
         return display;
     }
     public static Drawing.Rectangle Layout(Display display,double width,double height,double scale,
-                                            string align,bool bottom,bool notch){
+                                            string align,bool bottom,bool notch,bool minimal=false){
         var a=display.work;
         double units=display.dpi/96;
         double ratio=Math.Min(units*scale,Math.Min(a.Width/width,a.Height/height));
         int w=(int)Math.Round(width*ratio),h=(int)Math.Round(height*ratio);
         int mx=Math.Min(a.Width-w,(int)Math.Round(16*units));
-        int my=Math.Min(a.Height-h,(int)Math.Round(8*units));
+        int my=Math.Min(a.Height-h,minimal?2:(int)Math.Round(8*units));
         int x=align=="right"?a.Right-w-mx:align=="left"?a.Left+mx:a.Left+(a.Width-w)/2;
-        return new Drawing.Rectangle(x,bottom?a.Bottom-h-my:a.Top+(notch?0:my),w,h);
+        return new Drawing.Rectangle(x,bottom?a.Bottom-h-my:a.Top+(notch && !minimal?0:my),w,h);
     }
     public static Drawing.Rectangle Actual(IntPtr hwnd){
         Bounds r;
@@ -706,8 +706,10 @@ partial class Pulse : Window {
 
         return false;
     }
+    Drawing.Rectangle minimalBounds;
     internal void StepHover(double t,Drawing.Point cursor,double cursorMs,Drawing.Rectangle bounds,bool buttonsDown=false,bool outsideClick=false,bool menuOpen=false){
         if(bounds.Width<=0 || bounds.Height<=0)return;
+        if(ui.MinimalBar)minimalBounds=bounds;
         bool inside=bounds.Contains(cursor);
         // Layered windows exclude zero-alpha pixels from native hit testing.
         if(inside && IsVisible && !mousePassThrough)inside=WindowFromPoint(cursor)==hwnd;
@@ -734,6 +736,10 @@ partial class Pulse : Window {
             return;
         }
 
+        // Keep dwell across the small gap created when the detail card moves inward.
+        // This only affects hover timing. Outside clicks above have already dismissed it.
+        if(hover && ui.expanded && !approvalOpen && ui.appearance.Mode==PulseMode.Minimal &&
+            (bottom?cursor.Y>=bounds.Bottom:cursor.Y<bounds.Top) && minimalBounds.Contains(cursor))inside=true;
         if(inside){
             pointerInside=true;
             if(!requireLeaveBeforeHover && ui.expanded && !approvalOpen && !explicitPinned && !ui.demo && options!=null && options.HoverExpand && listUntil>t && !onlyAlerts){
@@ -1063,7 +1069,7 @@ partial class Pulse : Window {
             dwellSince=-1;
         }
         if(!expand && openerMode==OpenerMode.Pinned){explicitPinned=false;openerMode=OpenerMode.None;SetInteractiveFocus(false);}
-        ui.options=options;ui.notch=!bottom && options.Style=="notch";
+        ui.bandBottom=bottom;ui.options=options;ui.notch=!bottom && options.Style=="notch";
         ui.job=job;ui.demo=demo;ui.removed=demo?(ended?1:0):state.Finished;
         ui.recent=demo?null:state.gone.FirstOrDefault();
         ui.waiting=ended?0:demo?(job.Waiting?1:0):state.Waiting;
@@ -1108,7 +1114,7 @@ partial class Pulse : Window {
         return true;
     }
     void Position(Desktop.Display display){
-        var r=Desktop.Layout(display,ui.CardWidth,ui.CardHeight,options.Scale,position,bottom,ui.notch);
+        var r=Desktop.Layout(display,ui.CardWidth,ui.CardHeight,options.Scale,position,bottom,ui.notch,ui.MinimalBar);
         if(hwnd==IntPtr.Zero)new WindowInteropHelper(this).EnsureHandle();
         Desktop.Place(hwnd,r);
     }
@@ -1200,12 +1206,12 @@ partial class Pulse : Window {
             Position(display);
             Opacity=opacity;
         }
-        if(!ui.Animate && scale.HasAnimatedProperties){
+        if((!ui.Animate || ui.MinimalBar) && scale.HasAnimatedProperties){
             scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);
             shift.BeginAnimation(TranslateTransform.YProperty,null);
         }
-        if(modeChanged && ui.Animate){
+        if(modeChanged && ui.Animate && !ui.MinimalBar){
             root.RenderTransformOrigin=new Point(.5,bottom?1:0);
             var ease=new CubicEase{EasingMode=EasingMode.EaseOut};
             var dur=TimeSpan.FromMilliseconds(260);

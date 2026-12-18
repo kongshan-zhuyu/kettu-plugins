@@ -344,6 +344,11 @@ class Checks {
         var b=Desktop.Layout(d,238,38,1,"right",true,true);
         Check(a.Left==work.Left+24 && a.Top==work.Top && a.Width==357 && b.Bottom==work.Bottom-12 &&
             b.Right==work.Right-24,"negative coordinates, 150% DPI, notch and bottom");
+        d.dpi=120;
+        var top=Desktop.Layout(d,228,32,1,"center",false,true,true);
+        var bottom=Desktop.Layout(d,228,32,1,"center",true,false,true);
+        Check(top.Top==work.Top+2 && bottom.Bottom==work.Bottom-2 && top.Width==285 && top.Height==40 &&
+            bottom.Size==top.Size,"minimal edge is two physical pixels at 125 percent with full hover area");
         d.work=new Drawing.Rectangle(100,50,203,125);d.dpi=192;
         Check(d.work.Contains(Desktop.Layout(d,352,322,1.2,"center",true,false)),"tiny work area fits expanded list");
         Check(Desktop.Covers(screen,screen,"Game") && !Desktop.Covers(screen,work,"App") &&
@@ -1076,6 +1081,7 @@ partial class Pulse {
         cap.appearance.Speed=100;
         entry.phase="write";entry.plan=null;
         DrawAppearanceSheet(cap);
+        CheckMinimalBand();
         cap.activeToast=new ToastNotice{Kind="error",Title="模拟错误"};
         Checks.Check(cap.MinimalBar && cap.Signal==PulseSignal.Error,"minimal error is a red band");
         cap.revealToast=true;
@@ -1172,6 +1178,60 @@ partial class Pulse {
             }
             Checks.Check(changed && localized,mode+" plan edits change only the left-aligned number, never a bar");
         }
+    }
+    static void CheckMinimalBand(){
+        var entry=Demo(0);
+        entry.waitingForUser=true;
+        var cap=new Capsule{job=entry,active=2,waiting=1,others=new[]{Demo(0)}};
+        cap.appearance.Mode=PulseMode.Minimal;
+        cap.others[0].plan=new Plan{done=1,total=2};
+        cap.appearance.Motion=false;
+        var sheet=new DrawingVisual();
+        using(var dc=sheet.RenderOpen()){
+            dc.DrawRectangle(Brushes.White,null,new Rect(0,0,320,288));
+            dc.DrawRectangle(Capsule.Ink("151E30"),null,new Rect(320,0,320,288));
+            int row=0;
+            foreach(int n in new[]{0,2,3,-1,-2}){
+                entry.waitingForUser=n!=-2;
+                entry.plan=n<0?null:new Plan{done=n,total=3};
+                Checks.Check(n<0?!cap.PlanFraction.HasValue:cap.PlanFraction==n/3.0,"minimal uses only current plan "+n);
+                Checks.Check((cap.Signal==PulseSignal.Waiting)==(n!=-2),"waiting and working colors "+n);
+                var shot=RenderAppearance(cap,"edge-"+row);
+                string label=n==-2?"执行中 · 无计划":n==-1?"等待 · 无计划":"等待 · "+n+" / 3";
+                for(int col=0;col<2;col++){
+                    double x=col*320+46,y=row*56+12;
+                    var text=new FormattedText(label,System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
+                        FlowDirection.LeftToRight,UiFonts.Medium,13,col==0?Brushes.Black:Brushes.White,1.25);
+                    dc.DrawText(text,new Point(x,y));
+                    dc.DrawImage(shot,new Rect(x,y+24,228,32));
+                }
+                var pixels=Checks.Draw(cap,1.25);
+                if(n>=0){
+                    int blueLeft=pixels[(285*3+30)*4],blueRight=pixels[(285*3+230)*4];
+                    Checks.Check((n==0?blueLeft>220:blueLeft<60) && (n==3?blueRight<60:blueRight>220),
+                        "orange fill and pale remainder "+n);
+                }
+                if(n==2){
+                    cap.tick=1;
+                    Checks.Check(pixels.SequenceEqual(Checks.Draw(cap,1.25)),"minimal reduced motion");
+                    cap.bandBottom=true;
+                    var mirror=Checks.Draw(cap,1.25);
+                    Checks.Check(pixels[403]>0 && mirror[403]==0 && mirror[(285*39+100)*4+3]>0 &&
+                        pixels.Skip(285*8*4).All(b=>b==0),"top and bottom edge transparency");
+                    cap.bandBottom=false;
+                    cap.appearance.Motion=true;
+                    cap.tick=1.6;
+                    var animated=Checks.Draw(cap,1.25);
+                    Checks.Check(Enumerable.Range(0,animated.Length).All(i=>i/4%285<191 || animated[i]==pixels[i]),
+                        "minimal highlight stays inside two thirds");
+                    cap.appearance.Motion=false;
+                }
+                row++;
+            }
+        }
+        var image=new RenderTargetBitmap(800,360,120,120,PixelFormats.Pbgra32);
+        image.Render(sheet);
+        SaveAppearanceImage(image,"edge-125");
     }
     static void DrawAppearanceSheet(Capsule cap){
         var sheet=new DrawingVisual();

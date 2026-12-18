@@ -37,7 +37,7 @@ sealed class Appearance {
 
 partial class Capsule {
     internal Appearance appearance=new Appearance();
-    internal bool keyboardFocus, revealToast;
+    internal bool keyboardFocus, revealToast, bandBottom;
     internal bool ShowSingleTools {get{return hoverPoint.HasValue || keyboardFocus || explicitPinned;}}
     internal bool MinimalBar {get{return appearance.Mode==PulseMode.Minimal && !expanded && !approvalOpen && approvalCount==0 && !IsGrown;}}
     internal bool Animate {get{return appearance.Motion && SystemParameters.ClientAreaAnimation;}}
@@ -67,6 +67,7 @@ partial class Capsule {
     internal PulseSignal Signal {
         get{
             if(approvalCount>0)return PulseSignal.Waiting;
+            if(MinimalBar && job!=null && (job.Waiting || PlanFraction.HasValue))return SignalFor(job);
             if(activeToast!=null)return NoticeSignal(activeToast.Kind);
             if(!String.IsNullOrEmpty(inlineWhisperText))return NoticeSignal(inlineWhisperKind);
             return SignalFor(job);
@@ -78,9 +79,10 @@ partial class Capsule {
     }
     internal double? PlanFraction {
         get{
-            // A summary, a toast or an unrelated inline event has no session-wide denominator.
-            if(!options.ShowPlan || job==null || job.Ended || job.SummaryOnly || activeToast!=null || approvalCount>0 ||
-                !String.IsNullOrEmpty(inlineWhisperText) || TotalRows>1 || (long)active+waiting+removed>1)return null;
+            if(!options.ShowPlan || job==null || job.Ended || job.SummaryOnly || approvalCount>0)return null;
+            // The compact strip represents the selected job. A list has no common denominator.
+            if(!MinimalBar && (activeToast!=null || !String.IsNullOrEmpty(inlineWhisperText) ||
+                TotalRows>1 || (long)active+waiting+removed>1))return null;
             var p=job.plan;
             if(p==null || p.total<=0 || p.done<0 || p.done>p.total)return null;
             return (double)p.done/p.total;
@@ -91,6 +93,48 @@ partial class Capsule {
     PulseSignal lastSignal;
     double signalStart;
     double lastEndUntil,lastToastStart;
+    static readonly string[] SolidBand={"52617A","6844CE","1759CE","007977","D95400","087744","CC243B"};
+    void DrawMinimal(DrawingContext dc,double w,double h,PulseSignal signal,double age){
+        double y=bandBottom?h-5:0;
+        var ratio=PlanFraction;
+        var color=Ink(SolidBand[(int)signal]).Color;
+        double brightness=.6+.004*appearance.Brightness;
+        var fill=new SolidColorBrush(Color.FromRgb((byte)(color.R*brightness),
+            (byte)(color.G*brightness),(byte)(color.B*brightness)));
+        double phase=Animate?.5-.5*Math.Cos(age*Math.PI/1.6):.5;
+        if(ratio.HasValue){
+            // Opaque track and fill. Only the small highlight moves inside the completed part.
+            Box(dc,0,y,w,5,2,"172239");
+            var track=new Rect(1,y+1,w-2,3);
+            dc.PushClip(new RectangleGeometry(track,1,1));
+            dc.DrawRectangle(Ink("EFF5FF"),null,track);
+            double done=track.Width*ratio.Value;
+            if(done>0){
+                dc.PushClip(new RectangleGeometry(new Rect(1,y+1,done,3)));
+                dc.DrawRectangle(fill,null,track);
+                if(Animate)dc.DrawEllipse(Ink("26FFFFFF"),null,new Point(1+done*phase,y+2.5),16,1.5);
+                if(ratio.Value<1)dc.DrawRectangle(Ink("172239"),null,new Rect(done,y+1,1,3));
+                dc.Pop();
+            }
+            dc.Pop();
+            if(done==0)dc.DrawRoundedRectangle(null,new Pen(fill,1),new Rect(.5,y+.5,w-1,4),2,2);
+            return;
+        }
+        // No plan: a floating pulse with two fading ends, never a left-anchored fill.
+        Box(dc,0,y+1,w,3,1.5,"BC172239");
+        double opacity=appearance.Brightness/150.0;
+        if(Animate && signal==PulseSignal.Success)opacity*=Math.Max(.14,1-age/2.5);
+        if(Animate && signal==PulseSignal.Error)opacity*=age<1.2?.74+.26*Math.Cos(age*10):.48;
+        var accent=Ink(BandStart[(int)signal]).Color;
+        var clear=Color.FromArgb(0,accent.R,accent.G,accent.B);
+        var light=new LinearGradientBrush(clear,clear,0);
+        light.GradientStops.Add(new GradientStop(accent,.25));
+        light.GradientStops.Add(new GradientStop(Ink(BandEnd[(int)signal]).Color,.55));
+        light.GradientStops.Add(new GradientStop(accent,.75));
+        dc.PushOpacity(opacity);
+        dc.DrawRectangle(light,null,new Rect(w*.62*phase,y,w*.38,5));
+        dc.Pop();
+    }
     internal void DrawBand(DrawingContext dc,double w,double h){
         if(appearance.Mode==PulseMode.Classic || approvalOpen)return;
         var signal=Signal;
@@ -100,9 +144,9 @@ partial class Capsule {
             signalStart=tick;lastSignal=signal;lastEndUntil=endUntil;lastToastStart=toastStart;
         }
         double age=(tick-signalStart)*appearance.Speed/100.0;
-        bool minimal=MinimalBar;
-        double x=minimal?0:Math.Ceiling(w*.06), y=minimal?(h-3)/2:h-2.5;
-        double length=w-2*x, thickness=minimal?3:2.5;
+        if(MinimalBar){DrawMinimal(dc,w,h,signal,age);return;}
+        double x=Math.Ceiling(w*.06), y=h-2.5;
+        double length=w-2*x, thickness=2.5;
         double? ratio=PlanFraction;
         double span=length*(ratio??1);
         var a=Ink(BandStart[(int)signal]).Color;
@@ -114,7 +158,7 @@ partial class Capsule {
             if(signal==PulseSignal.Success)intensity*=Math.Max(.14,1-age/2.5);
             if(signal==PulseSignal.Error)intensity*=age<1.2?.74+.26*Math.Cos(age*10):.48;
         }
-        Box(dc,x,y,length,thickness,1.5,minimal?"66061226":"18FFFFFF");
+        Box(dc,x,y,length,thickness,1.5,"18FFFFFF");
         if(span<=0)return;
         dc.PushClip(new RectangleGeometry(new Rect(x,0,span,h)));
         dc.PushOpacity(intensity);
