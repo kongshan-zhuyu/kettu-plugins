@@ -38,6 +38,8 @@ public class Job {
     public string phase {get;set;} public Plan plan {get;set;}
     public long? startedAt {get;set;} public bool waitingForUser {get;set;}
     public bool Waiting {get{return !Ended && (waitingForUser || status=="waiting" || status=="sign_in");}}
+    internal bool NeedsAuthorization {get{return Waiting && status!="sign_in" &&
+        (waitingKind=="permission" || waitingKind=="file_access" || waitingKind=="app" || waitingKind=="origin");}}
     public bool SummaryOnly {get{return hostId=="";}}
     public string Key {get{return hostId.Length+":"+hostId+sessionId;}}
     public string Agent {
@@ -108,6 +110,7 @@ public class Job {
         get {
             if(Ended)return "本轮已结束";
             if(status=="sign_in")return "需要登录";
+            if(NeedsAuthorization)return "等待授权";
             if(Waiting) switch(waitingKind ?? status) {
                 case "sign_in":return "需要登录";
                 case "summary":return "待处理";
@@ -115,7 +118,6 @@ public class Job {
                 case "question":case "elicitation":return "等待回答";
                 case "plan":return "确认计划";
                 case "decision":case "step":return "等待选择";
-                case "permission":case "file_access":case "app":case "origin":return "等待授权";
                 default:return "需要确认";
             }
             switch(phase) {
@@ -357,6 +359,27 @@ partial class Capsule : FrameworkElement {
         }
         return Rect.Empty;
     }
+    internal Rect WaitActionRect(int index){
+        var row=RowRect(index);
+        if(row.IsEmpty || demo || !Row(index).NeedsAuthorization || Row(index).SummaryOnly)return Rect.Empty;
+        double cy=row.Top+(IsSingleExpanded?17:14);
+        return new Rect(CardWidth-112,cy-11,98,22);
+    }
+    internal string WaitActionAt(Point pt){
+        int index=HitRowIndex(pt);
+        if(!WaitActionRect(index).Contains(pt))return null;
+        // A row identifies the navigation target only. Never associate it with a command card.
+        return "wait:"+index+":"+Row(index).State+":"+RowIdentity(index);
+    }
+    double DrawWaitAction(DrawingContext dc,int index,double right){
+        var r=WaitActionRect(index);
+        if(r.IsEmpty)return right;
+        bool hot=hoverPoint.HasValue && r.Contains(hoverPoint.Value);
+        dc.DrawRoundedRectangle(Ink(hot?"48FF903E":"24FF903E"),new Pen(Ink(hot?"B3FFAA64":"60FF903E"),.7),r,7,7);
+        var label=Format("去 Kettu 处理 ↗",11.5,hot?"FFE5CC":"FFC18B",true);
+        dc.DrawText(label,new Point(r.X+(r.Width-label.Width)/2,r.Y+(r.Height-label.Height)/2));
+        return r.Left-9;
+    }
     internal Rect MoreRowRect(){
         if(!expanded || approvalOpen || OverflowCount<=0)return Rect.Empty;
         double y=CardHeight-MoreRowHeight-6;
@@ -541,7 +564,7 @@ partial class Capsule : FrameworkElement {
         if(selectedIndex==0)Box(dc,6,wy+22,3,32,1.5,"76A9FF");
         Fox(dc,16,topY-9.5,19);
         var stateFt=Format(entry.State,13,entry.Waiting?"FFAC75":"E3E7F2",false);
-        double stateX=w-16-stateFt.Width;
+        double stateX=DrawWaitAction(dc,0,w-16)-stateFt.Width;
         DrawRowHeading(dc,entry,42,topY,stateX-65,true);
         Box(dc,stateX-13,topY-3.5,7,7,3.5,DotHex(entry));
         dc.DrawText(stateFt,new Point(stateX,topY-stateFt.Height/2));
@@ -634,7 +657,7 @@ partial class Capsule : FrameworkElement {
         string stateText=entry.State;
         var stateFt=Format(stateText,11.5,StateHex(entry),false);
         double rightEdge=CardWidth-14;
-        double stateX=rightEdge-stateFt.Width;
+        double stateX=DrawWaitAction(dc,index,rightEdge)-stateFt.Width;
         double dotX=stateX-9;
 
         if(oneLine){

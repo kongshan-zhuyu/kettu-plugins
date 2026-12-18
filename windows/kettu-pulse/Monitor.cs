@@ -410,6 +410,20 @@ partial class Pulse : Window {
     bool alive, onlyAlerts, bottom, pointerInside, interactiveFocused;
     bool lastLeftDown, lastRightDown, lastEscDown;
     string position, downZone;
+    readonly System.Windows.Controls.ToolTip waitTip=new System.Windows.Controls.ToolTip{
+        Content="仅打开 Kettu，请在主窗口找到对应会话处理。不会自动授权。",
+        Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom,
+        IsHitTestVisible=false,Focusable=false,StaysOpen=true
+    };
+    void UpdateWaitTip(){
+        if(!ui.hoverPoint.HasValue || menu.Visible || approvalOpen || ui.WaitActionAt(ui.hoverPoint.Value)==null){
+            waitTip.IsOpen=false;
+            return;
+        }
+        waitTip.PlacementTarget=ui;
+        waitTip.PlacementRectangle=ui.WaitActionRect(ui.HitRowIndex(ui.hoverPoint.Value));
+        waitTip.IsOpen=true;
+    }
     IntPtr hwnd;
     internal bool hover, explicitPinned, requireLeaveBeforeHover, mousePassThrough;
     internal OpenerMode openerMode;
@@ -521,6 +535,7 @@ partial class Pulse : Window {
         System.Windows.Input.MouseEventHandler updatePointer=(sender,e)=>{
             var pt=e.GetPosition(ui);
             ui.hoverPoint=pt;
+            UpdateWaitTip();
             bool clickable=ui.HitPinButton(pt) || ui.HitDodgeButton(pt) || ui.HitApprovalButton(pt) ||
                 ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt);
             Cursor=clickable?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;
@@ -530,6 +545,8 @@ partial class Pulse : Window {
         MouseMove+=updatePointer;
         MouseLeave+=delegate{
             ui.hoverPoint=null;
+            waitTip.IsOpen=false;
+            downZone=null;
             Cursor=System.Windows.Input.Cursors.Arrow;
             ui.InvalidateVisual();
         };
@@ -543,7 +560,7 @@ partial class Pulse : Window {
             else if(ui.HitOpenKettu(pt))downZone="open";
             else if(approvalOpen)downZone=null;
             else if(ui.HitMoreRow(pt))downZone="more";
-            else downZone=ui.RowIdentity(ui.HitRowIndex(pt));
+            else downZone=ui.WaitActionAt(pt)??ui.RowIdentity(ui.HitRowIndex(pt));
         };
         MouseLeftButtonUp+=(sender,e)=>{
             string zone=downZone;
@@ -556,6 +573,11 @@ partial class Pulse : Window {
             if(zone=="open" && ui.HitOpenKettu(pt)){CloseApproval(false);CollapseToCompact(Now);OpenApp();return;}
             if(approvalOpen)return;
             if(zone=="more" && ui.HitMoreRow(pt)){CollapseToCompact(Now);OpenApp();return;}
+            if(zone==ui.WaitActionAt(pt)){
+                waitTip.IsOpen=false;
+                OpenApp();
+                return;
+            }
             SelectSessionRow(zone,pt);
         };
         PreviewKeyDown+=(sender,e)=>{if(HandleKey(e.Key))e.Handled=true;};
@@ -592,6 +614,7 @@ partial class Pulse : Window {
         ApplyWindowExStyle();
     }
     internal void ReleaseAllCapture(){
+        waitTip.IsOpen=false;
         downZone=null;
         CancelPressed();
         try{
@@ -652,7 +675,7 @@ partial class Pulse : Window {
     internal bool SelectSessionRow(string pressed,Point pt){
         if(approvalOpen || pressed==null || ui.HitPinButton(pt) || ui.HitDodgeButton(pt) || ui.HitOpenKettu(pt))return false;
         int idx=ui.HitRowIndex(pt);
-        if(idx<0 || pressed!=ui.RowIdentity(idx))return false;
+        if(idx<0 || pressed!=ui.RowIdentity(idx) || ui.WaitActionAt(pt)!=null)return false;
         ui.selectedIndex=idx;
         outsideSince=-1;
         if(!explicitPinned && !ui.demo){
@@ -1068,6 +1091,9 @@ partial class Pulse : Window {
         if(expand && !demo && titlesItem.Checked)ui.titles.Update(titleIndex,t,job,ui.others);
         else ui.titles.Clear();
         ui.ReconcileSelection();
+        if(waitTip.IsOpen)UpdateWaitTip();
+        if(downZone!=null && downZone.StartsWith("wait:",StringComparison.Ordinal) &&
+            (!ui.hoverPoint.HasValue || ui.WaitActionAt(ui.hoverPoint.Value)!=downZone))downZone=null;
         ui.now=demo?1124000:DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         ui.keyboardFocus=IsKeyboardFocusWithin;
         ui.tick=ui.Animate?t:0;

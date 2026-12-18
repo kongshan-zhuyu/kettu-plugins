@@ -981,6 +981,20 @@ partial class Pulse {
             Checks.Check(Desktop.Actual(hwnd)==rect && hit==(ui.expanded?hwnd:under),
                 mode+" native center at "+d.dpi+" DPI "+rect.Size+" hit="+hit+" pulse="+hwnd+" pad="+under);
             Checks.Check(WindowFromPoint(rect.Location)==under,mode+" transparent corner hits pad");
+            if(mode=="waiting"){
+                var r=ui.WaitActionRect(0);
+                ui.hoverPoint=new Point(r.Left+r.Width/2,r.Top+r.Height/2);
+                UpdateWaitTip();
+                Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(delegate{}));
+                var target=ui.PointToScreen(ui.hoverPoint.Value);
+                Checks.Check(waitTip.IsOpen,"wait tooltip opened");
+                Checks.Check(!waitTip.IsHitTestVisible,"passive tooltip");
+                Checks.Check(WindowFromPoint(new Drawing.Point((int)target.X,(int)target.Y))==hwnd,
+                    "wait tooltip does not block button "+target+" "+rect);
+                ui.hoverPoint=null;
+                UpdateWaitTip();
+                Checks.Check(!waitTip.IsOpen,"wait tooltip closes on leave");
+            }
             if(approvalOpen){
                 int buttons=0;
                 Action<DependencyObject> visit=null;
@@ -1162,6 +1176,48 @@ partial class Pulse {
         SaveAppearanceImage(shot,name);
         return shot;
     }
+    void CheckWaitAction(){
+        var waiting=Demo(1);waiting.Number=2;waiting.plan=null;waiting.model="gpt-6.3-astra";
+        var running=Demo(0);running.Number=1;running.sessionId="working";running.phase="write";
+        var cap=new Capsule{job=waiting,expanded=true,waiting=1,now=1095000};
+        File.WriteAllText(titleIndex,new JavaScriptSerializer().Serialize(new {version=1,sessions=new[]{
+            new {id=waiting.sessionId,title="运维管家"},new {id=running.sessionId,title="研发管家"}}}));
+        cap.titles.Update(titleIndex,0,waiting,new[]{running});
+        Func<Point> center=()=>new Point(cap.WaitActionRect(0).Left+49,cap.WaitActionRect(0).Top+11);
+        var pt=center();
+        var key=cap.WaitActionAt(pt);
+        Checks.Check(key!=null && cap.IsSingleExpanded && cap.Heading(waiting)=="#2  运维管家" &&
+            waiting.State=="等待授权" && cap.WaitActionAt(new Point(58,23))==null &&
+            !cap.HitOpenKettu(pt) && !cap.HitPinButton(pt),"single authorization action separate from identity and tools");
+        RenderAppearance(cap,"wait-single-125");
+        cap.others=new[]{running};cap.active=1;
+        pt=center();cap.hoverPoint=pt;
+        Checks.Check(cap.WaitActionAt(pt)==key && cap.WaitActionRect(1).IsEmpty &&
+            !cap.ShowApprovalTrigger && cap.RowRect(0).Contains(cap.WaitActionRect(0)),"multi authorization link independent of command cards");
+        RenderAppearance(cap,"wait-multi-125");
+        var replacement=Demo(1);replacement.sessionId="different";
+        cap.others=new[]{waiting,running};cap.job=replacement;
+        var moved=cap.WaitActionRect(1);
+        Checks.Check(cap.WaitActionAt(new Point(moved.Left+10,moved.Top+10))!=key,
+            "same session moved to another row cancels pending navigation");
+        cap.others=new[]{running};
+        cap.job=replacement;
+        Checks.Check(cap.WaitActionAt(pt)!=key,"replacement in same row cancels pending navigation");
+        cap.job=waiting;waiting.waitingKind="question";
+        Checks.Check(cap.WaitActionAt(pt)==null,"changed reason invalidates navigation");
+        waiting.waitingKind="permission";cap.approvalCount=1;
+        Checks.Check(cap.ShowApprovalTrigger && cap.WaitActionAt(pt)==key && !cap.HitApprovalButton(pt),
+            "verified card entry stays independent from waiting session link");
+        cap.hoverPoint=null;
+        RenderAppearance(cap,"wait-with-card-125");
+        cap.others=Enumerable.Range(1,5).Select(i=>{var j=Demo(0);j.sessionId="other"+i;j.Number=i+2;return j;}).ToArray();
+        cap.active=5;cap.approvalCount=0;
+        Checks.Check(cap.CompactRows && cap.WaitActionAt(center())==key && cap.RowRect(0).Contains(cap.WaitActionRect(0)),
+            "dense rows retain wait link inside row");
+        RenderAppearance(cap,"wait-dense-125");
+        cap.approvalOpen=true;
+        Checks.Check(cap.WaitActionAt(pt)==null,"approval drawer suppresses row navigation");
+    }
     void CheckMultiAppearance(){
         var first=Demo(0);first.Number=1;first.model="gpt-6.3-astra";
         first.plan=new Plan{done=2,total=3};
@@ -1228,6 +1284,7 @@ partial class Pulse {
     void CheckInlineApproval(){
         CheckAppearance();
         CheckMultiAppearance();
+        CheckWaitAction();
         CheckAutoAuth();
         string secret=PulseBridge.RandomHex(32);
         var link=new PulseBridge(secret,0);
@@ -1255,6 +1312,10 @@ partial class Pulse {
         VerifyWholeWindowDpi("single-running");
         var bmpSingleRun=CaptureWholeWindow(1.25);
         ProbeHitTesting("single");
+        ui.job.waitingForUser=true;ui.job.waitingKind="permission";
+        ui.InvalidateVisual();
+        ProbeHitTesting("waiting");
+        ui.job.waitingForUser=false;ui.job.waitingKind=null;
         var firstKey=ui.RowIdentity(0);
         Checks.Check(SelectSessionRow(firstKey,new Point(60,22)) && Present(60,false) && ui.expanded &&
             ui.selectedIndex==0 && !explicitPinned && !mousePassThrough,"single click selects without pinning or dismissal");
