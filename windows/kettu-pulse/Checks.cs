@@ -1081,6 +1081,20 @@ partial class Pulse {
         cap.appearance.Speed=100;
         entry.phase="write";entry.plan=null;
         DrawAppearanceSheet(cap);
+        foreach(PulseMode style in Enum.GetValues(typeof(PulseMode))){
+            var busy=new Capsule{job=Demo(0),active=2,expanded=false};
+            busy.job.plan=null;busy.appearance.Mode=style;busy.appearance.Motion=false;
+            var expected=Checks.Draw(busy,1.25);
+            foreach(string kind in new[]{"done","ended"}){
+                busy.activeToast=new ToastNotice{SessionId="elsewhere",Kind=kind};
+                Checks.Check(busy.Signal==PulseSignal.Working && expected.SequenceEqual(Checks.Draw(busy,1.25)),
+                    style+" running summary survives unrelated "+kind);
+                busy.activeToast=null;
+                busy.inlineWhisperKind=kind;busy.inlineWhisperText="other";
+                Checks.Check(busy.Signal==PulseSignal.Working,style+" live signal survives inline "+kind);
+                busy.inlineWhisperKind=busy.inlineWhisperText=null;
+            }
+        }
         CheckMinimalBand();
         cap.activeToast=new ToastNotice{Kind="error",Title="模拟错误"};
         Checks.Check(cap.MinimalBar && cap.Signal==PulseSignal.Error,"minimal error is a red band");
@@ -1512,6 +1526,9 @@ partial class Pulse {
         BridgeSync(link,secret,lastCard,0);
         BridgeSync(link,secret,new object[0],0,new {token="last-token",ok=true});
         CheckAutoOpenApprovals();
+        state.Next(Checks.Frame(true,Demo(1)),78.3,options);
+        Checks.Check(Present(78.3,false) && ui.MinimalBar && mousePassThrough && !approvalOpen,
+            "unchanged waiting snapshot after acknowledgement stays compact");
         StepHover(78.6,inside,78600,winRect);
         state.Next(Checks.Frame(true),78.7,options);
         EnqueueToast("last-end","sample","done","已结束","",78.7);
@@ -1523,6 +1540,42 @@ partial class Pulse {
         Checks.Check(Present(79.2,false) && ui.IsGrown,"deliberate re-entry shows notification details");
         activeToast=null;toastQueue.Clear();
         StepHover(79.3,away,79300,winRect);
+        ui.appearance.Mode=PulseMode.Classic;
+        hover=false;explicitPinned=false;listUntil=0;
+        ui.appearance.Mode=PulseMode.Minimal;
+        state=new MonitorState();
+        state.Next(Checks.Frame(true,Demo(0)),79.31,options);
+        state.AfterDecision(PulseBridge.UtcNowMs);
+        state.Next(Checks.Frame(true,Demo(1)),79.32,options);
+        Checks.Check(Present(79.32,false) && ui.MinimalBar && mousePassThrough && ui.job.Waiting &&
+            state.expandUntil==0,"first delayed permission snapshot preserves waiting without reopening");
+        hover=true;
+        Checks.Check(Present(79.33,false) && ui.expanded,"explicit hover after decision");
+        hover=false;explicitPinned=true;
+        Checks.Check(Present(79.34,false) && ui.expanded,"explicit pin after decision");
+        explicitPinned=false;
+        var unrelated=Demo(1);unrelated.sessionId="unrelated";
+        state.Next(Checks.Frame(true,Demo(0)),79.35,options);
+        state.AfterDecision(PulseBridge.UtcNowMs);
+        state.Next(Checks.Frame(true,Demo(1),unrelated),79.36,options);
+        Checks.Check(Present(79.36,false) && ui.expanded,"unrelated permission still expands");
+        state=new MonitorState();
+        var primaryJob=Demo(0);primaryJob.plan=new Plan{done=1,total=4};
+        var otherJob=Demo(0);otherJob.sessionId="second";otherJob.plan=new Plan{done=4,total=5};
+        state.Next(Checks.Frame(true,primaryJob,otherJob),79.4,options);
+        Present(79.4,false);
+        Checks.Check(ui.PlanFraction==.25,"minimal uses selected plan across multiple jobs");
+        state.Next(Checks.Frame(true,otherJob,primaryJob),79.5,options);
+        Present(79.5,false);
+        Checks.Check(ui.PlanFraction==.25,"snapshot order cannot switch visible progress");
+        otherJob.status="waiting";otherJob.waitingKind="permission";
+        state.Next(Checks.Frame(true,primaryJob,otherJob),79.6,options);state.expandUntil=0;
+        Present(79.6,false);
+        Checks.Check(ui.PlanFraction==.8 && ui.Signal==PulseSignal.Waiting,"waiting job owns minimal progress");
+        otherJob.plan=null;
+        state.Next(Checks.Frame(true,primaryJob,otherJob),79.7,options);
+        Present(79.7,false);
+        Checks.Check(!ui.PlanFraction.HasValue,"waiting job never borrows another plan");
         ui.appearance.Mode=PulseMode.Classic;
         // Compact preview
         state=new MonitorState();

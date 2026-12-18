@@ -7,7 +7,7 @@ const assert = require('node:assert/strict')
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const s = net.createServer()
-    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)) })
+    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => p === 49371 ? reject(Error("reserved port")) : resolve(p)) })
     s.on('error', reject)
   })
 }
@@ -145,7 +145,10 @@ class Test {
       request: { kind: 'execute', id: 'cold', tool: 'Shell', command: 'echo test', paths: [] } }
     // 1c. Correct server fingerprint in URL, but desktop hasn't seen client status fp yet -> rejected
     autoSettings.endpoint = `${endpoint}/p/${serverFp}`
+    rt.listeners['settings.changed']({key:'endpoint'})
+    rt.setShift(-15000)
     await rt.listeners['channel.notice'](cold)
+    rt.setShift(0)
     await rt.getTick()()
     assert.equal(await askAuto('live'), 'down')
     assert.ok(rt.statusLog.length >= 1)
@@ -162,6 +165,7 @@ class Test {
     assert.equal(await askAuto('card'), 'cold', 'cold event survives failed initial handshake')
     assert.equal(rt.answers.length, 0)
     const original = rt.getSnapshot().cards[0]
+    assert.ok(original.expires - Date.now() <= 285000, 'cold delivery retains original deadline')
     await rt.listeners['channel.notice'](cold)
     await rt.getTick()()
     assert.deepEqual(rt.getSnapshot().cards[0], original, 'duplicate has same TTL and token')
@@ -177,7 +181,9 @@ class Test {
     assert.equal(await askAuto('on'), 'on')
     assert.equal(await askAuto('live'), 'down')
     const retry = { ...cold, request: { ...cold.request, id: 'reconnect' } }
+    rt.setShift(-18000)
     await rt.listeners['channel.notice'](retry)
+    rt.setShift(0)
     await rt.getTick()() // old ephemeral sessionKey rejected -> reset()
     await rt.getTick()() // fresh X25519 auth -> live!
     assert.equal(await askAuto('live'), 'live')
@@ -316,6 +322,8 @@ class Test {
     await notice('expired'); await tick()
     shift = 301000; await tick(); shift = 0; await tick()
     assert.equal(await askLeg('card'), 'none')
+    await notice('expired'); await tick()
+    assert.equal(await askLeg('card'), 'none', 'expired ID cannot restart its deadline')
     await notice('third'); await tick(); assert.equal(await askLeg('allow_once'), 'once')
     forged = true; await tick(); forged = false; await tick()
     assert.equal(answers.length, 2)
@@ -324,15 +332,61 @@ class Test {
     await tick()
     shift = 0
     await tick()
-    assert.equal(await askLeg('card'), 'none', 'reconnect grace expires without reissuing a decision')
-    assert.equal(answers.length, 2)
+    // Desktop withholds further choices until its acknowledgement timeout.
+    assert.equal(await askLeg('card'), 'none')
+    assert.deepEqual(snapshot.cards.map(c => c.id), ['third', 'after-fault'])
+    await notice('third','changed'); await notice('after-fault','changed')
+    await notice('one'); await notice('two'); await tick()
+    assert.equal(await askLeg('count'), '0', 'answered IDs cannot return')
+    await new Promise(resolve => setTimeout(resolve,5100))
+    await tick()
+    await Promise.all(Array.from({length:9},(_,i)=>notice('burst-'+i)))
+    shift = 13000; await tick(); shift = 0; await tick()
+    assert.equal(await askLeg('count'), '8')
+    assert.equal(await askLeg('deny'), 'once')
+    await tick(); await tick()
+    assert.deepEqual(snapshot.cards.map(c=>c.id),Array.from({length:8},(_,i)=>'burst-'+(i+1)))
+    await notice('burst-8'); await tick()
+    assert.equal(await askLeg('count'), '8')
+    listeners['settings.changed']({key:'pairKey'})
+    await notice('burst-8'); await tick()
+    assert.equal(await askLeg('count'), '0', 'pairing reset retires the entire previous queue')
+    shift = -15000
+    for(let i=0;i<65;i++)await notice('full-'+i)
+    shift = 0
+    for(let i=0;i<64;i++)await notice('full-'+i,'changed')
+    await notice('full-64'); await tick()
+    assert.equal(await askLeg('card'), 'full-64', 'overflow retry claims free capacity')
+    assert.ok(snapshot.cards[0].expires <= Date.now()+285000, 'overflow retry retains original expiry')
+    await notice('full-64','changed')
+    await notice('before-gap')
+    await tick()
+    const retained = snapshot.cards[0]
+    shift = 18000
+    await tick()
+    shift = 0
+    await tick()
+    assert.deepEqual(snapshot.cards[0],retained,'pending request survives a handshake gap unchanged')
+    await notice('before-gap','changed')
+    for(let i=0;i<4096;i++){
+      await notice('long-'+i)
+      await notice('long-'+i,'conflict')
+    }
+    await notice('one'); await notice('expired'); await notice('new-after-4096'); await tick()
+    assert.deepEqual(snapshot.cards.map(c=>c.id),['new-after-4096'])
+    legSettings.pairKey=crypto.randomBytes(32).toString('hex')
+    await tick()
+    legSettings.pairKey=legacySecret
+    await tick();await tick()
+    assert.equal(await askLeg('count'),'0','silent pair change cannot carry over cards')
+    assert.equal(answers.length, 3)
   } finally {
     legacyChild.stdin.end()
     await new Promise(r => legacyChild.once('close', r))
   }
 
   fs.rmSync(dir, { recursive: true, force: true })
-  console.log('PASS isolated auto X25519 mutual auth, reconnect, impersonation/wrong-fp rejection, legacy priority & no-downgrade, replay, origin, privacy, notices, 5m TTL, one-shot decisions')
+  console.log('PASS isolated auto X25519 mutual auth, reconnect, impersonation/wrong-fp rejection, legacy priority & no-downgrade, replay, origin, privacy, notices, 5m TTL, one-shot decisions, queue overflow, 4096+ IDs')
 }
 
 main().catch(e => { console.error(e); process.exitCode = 1 })

@@ -4,11 +4,30 @@
 const origin = 'http://127.0.0.1:49371'
 const autoUrlRe = /^http:\/\/127\.0\.0\.1:49371\/p\/([0-9a-f]{32})\/?$/
 const cardTtl = 300000
-// Keep unsent notices in memory for a short handshake gap, never extend their original TTL.
-const reconnectGrace = 12000
-let disconnectedAt = 0
+// Keep only eight cards on the wire. Overflow retains a fingerprint and the
+// original deadline so a retry can claim a free slot without resetting its TTL.
+const batchSize = 8, queueLimit = 64, retryLimit = 256
 const call = (...args) => kettu.call(...args)
-const cards = new Map(), seen = new Set(), events = new Map(), notices = []
+const cards = new Map(), retries = new Map(), events = new Map(), notices = []
+let pairing = null, scope = 0
+// Runtime-only, non-rotating Bloom filter: never evict a retired ID to admit
+// another one. A collision fails closed. Eight 24-bit indexes from SHA-256.
+const history = new Uint8Array(1 << 21)
+function rememberId(digest) {
+  let known = true
+  for (let i = 0; i < 48; i += 6) {
+    const bit = parseInt(digest.slice(i, i + 6), 16)
+    const mask = 1 << (bit & 7)
+    if (!(history[bit >>> 3] & mask)) known = false
+    history[bit >>> 3] |= mask
+  }
+  return known
+}
+function clearRequests() {
+  scope++
+  cards.clear()
+  retries.clear()
+}
 let epoch = 0, onlineUntil = 0, result = null
 let clientPriv = null, clientPub = null, clientFp = null, publishedFp = null
 let sessionKey = null, sessionFp = null
@@ -71,9 +90,9 @@ async function sha256Hex(data) { return (await call('crypto.sha256', { data })).
 function reset(transient = false) {
   epoch++
   if (!transient) {
-    cards.clear()
-    disconnectedAt = 0
-  } else if (!disconnectedAt) disconnectedAt = Date.now()
+    clearRequests()
+    pairing = null
+  }
   notices.length = 0
   onlineUntil = 0
   result = null
@@ -140,28 +159,51 @@ kettu.on('channel.notice', async n => {
   }
   const r = n.request
   if (n.kind !== 'permission' || !r || !complete(r.id, 200)) return
-  pruneCards(now)
-  const previous = cards.get(r.id)
-  if (seen.has(r.id) && !previous) return
   const valid = r.kind === 'execute' && complete(n.title, 200) && complete(r.tool, 200) &&
     complete(r.command, 2048) && Array.isArray(r.paths) && r.paths.length <= 8 && r.paths.every(p => complete(p, 256))
-  if (previous) {
-    // Identical redelivery keeps the original token and expiration. Conflicts invalidate both.
-    if (!valid || previous.tool !== r.tool || previous.title !== n.title || previous.command !== r.command ||
-        JSON.stringify(previous.paths) !== JSON.stringify(r.paths)) cards.delete(r.id)
+  const generation = scope
+  const id = r.id
+  const fields = valid && { id, title: n.title, tool: r.tool, command: r.command, paths: r.paths.slice() }
+  // Invalidate a conflicting live card synchronously, before any pending
+  // exchange can consume a decision for its old contents.
+  function duplicate() {
+    const previous = cards.get(id)
+    if (!previous) return false
+    if (!valid || previous.tool !== fields.tool || previous.title !== fields.title || previous.command !== fields.command ||
+        JSON.stringify(previous.paths) !== JSON.stringify(fields.paths)) cards.delete(id)
+    return true
+  }
+  pruneCards(now)
+  if (duplicate()) return
+  const digest = await sha256Hex('pulse-id|' + id)
+  const known = rememberId(digest)
+  if (generation !== scope) return
+  pruneCards(Date.now())
+  if (duplicate()) return
+  const retry = retries.get(id)
+  if (known && !retry) return
+  if (!valid) { retries.delete(id); return }
+  const expires = retry ? retry.expires : now + cardTtl
+  if (Date.now() >= expires || Date.now() < expires - cardTtl) return
+  if (!retry && cards.size >= queueLimit) {
+    if (retries.size < retryLimit) {
+      const fingerprint = sha256Hex(JSON.stringify(fields)).catch(() => null)
+      retries.set(id, { expires, fingerprint })
+    }
     return
   }
-  if (seen.size >= 4096) return
-  seen.add(r.id)
-  if (!valid || cards.size >= 8) return
-  if (!disconnectedAt && now >= onlineUntil) disconnectedAt = onlineUntil || now
-  const card = {
-    id: r.id, title: n.title, tool: r.tool, command: r.command, paths: r.paths.slice(),
-    expires: now + cardTtl, token: null
+  if (retry) {
+    const fingerprint = await retry.fingerprint
+    const matches = fingerprint && fingerprint === await sha256Hex(JSON.stringify(fields))
+    if (retries.get(id) !== retry) return
+    if (!matches || Date.now() >= expires) { retries.delete(id); return }
+    if (cards.size >= queueLimit) return
+    retries.delete(id)
   }
-  cards.set(r.id, card)
+  const card = { ...fields, expires, token: null }
+  cards.set(id, card)
   try { card.token = await call('random.bytes', 24) }
-  catch { cards.delete(r.id) }
+  catch { if (cards.get(id) === card) cards.delete(id) }
 })
 
 async function rows(show, preview, visible) {
@@ -244,6 +286,11 @@ async function exchange() {
   const rawPairKey = await call('settings.secret', 'pairKey')
   const hasManualKey = typeof rawPairKey === 'string' && rawPairKey.length > 0
 
+  if (generation !== epoch) return
+  const identity = hasManualKey ? await sha256Hex('manual|' + rawPairKey) : url
+  if (generation !== epoch) return
+  if (pairing !== null && pairing !== identity) return reset()
+  pairing = identity
   let key = null
   if (hasManualKey) {
     // Legacy manual pairing takes strict priority — never silently downgrade to auto-auth.
@@ -281,7 +328,7 @@ async function exchange() {
   const hello = await post('hello', { at: Date.now() })
   if (!/^[a-f0-9]{48}$/.test(hello.challenge) || Math.abs(hello.at - Date.now()) > 4000) throw Error()
   if (generation !== epoch) throw Error()
-  if (hello.titles !== true) cards.clear()
+  if (hello.titles !== true) clearRequests()
   // Optional session previews must not consume the short approval handshake or abort delivery.
   let sessions
   if (!cards.size && !result) {
@@ -293,12 +340,11 @@ async function exchange() {
   pruneCards(Date.now())
   const freshNotices = notices.filter(n => Date.now() - n.at <= 15000)
   if (generation !== epoch || Math.abs(hello.at - Date.now()) > 3500) throw Error()
-  const sent = hello.titles === true ? [...cards.values()].filter(c => c.token) : []
+  const sent = hello.titles === true ? [...cards.values()].filter(c => c.token).slice(0, batchSize) : []
   const reply = await post('sync', { challenge: hello.challenge, sessions, cards: sent, notices: freshNotices, result })
   if (reply.challenge !== hello.challenge || Math.abs(hello.at - Date.now()) > 4000) throw Error()
   result = null
   notices.length = 0
-  disconnectedAt = 0
   onlineUntil = hello.titles === true ? Date.now() + 3500 : 0
   if (!reply.token) return
   const c = sent.find(x => x.token === reply.token)
@@ -314,15 +360,15 @@ async function exchange() {
 }
 
 function pruneCards(now) {
-  for (const [id, c] of cards) {
-    if (now >= c.expires || now < c.expires - cardTtl ||
-        (disconnectedAt && now - Math.max(disconnectedAt, c.expires - cardTtl) >= reconnectGrace)) cards.delete(id)
+  for (const queue of [cards, retries]) {
+    for (const [id, c] of queue) {
+      if (now >= c.expires || now < c.expires - cardTtl) queue.delete(id)
+    }
   }
 }
 async function tick() {
   const now = Date.now()
   if (onlineUntil && onlineUntil <= now) {
-    disconnectedAt = onlineUntil
     reset(true)
   }
   pruneCards(now)

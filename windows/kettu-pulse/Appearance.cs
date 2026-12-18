@@ -67,6 +67,7 @@ partial class Capsule {
     internal PulseSignal Signal {
         get{
             if(approvalCount>0)return PulseSignal.Waiting;
+            if(LiveActivity && CompletionNotice)return SignalFor(job);
             if(MinimalBar && job!=null && (job.Waiting || PlanFraction.HasValue))return SignalFor(job);
             if(activeToast!=null)return NoticeSignal(activeToast.Kind);
             if(!String.IsNullOrEmpty(inlineWhisperText))return NoticeSignal(inlineWhisperKind);
@@ -81,8 +82,9 @@ partial class Capsule {
         get{
             if(!options.ShowPlan || job==null || job.Ended || job.SummaryOnly || approvalCount>0)return null;
             // The compact strip represents the selected job. A list has no common denominator.
-            if(!MinimalBar && (activeToast!=null || !String.IsNullOrEmpty(inlineWhisperText) ||
-                TotalRows>1 || (long)active+waiting+removed>1))return null;
+            if(!MinimalBar && (TotalRows>1 || (long)active+waiting+removed>1))return null;
+            if(!MinimalBar && (activeToast!=null || !String.IsNullOrEmpty(inlineWhisperText)) &&
+                !(LiveActivity && CompletionNotice))return null;
             var p=job.plan;
             if(p==null || p.total<=0 || p.done<0 || p.done>p.total)return null;
             return (double)p.done/p.total;

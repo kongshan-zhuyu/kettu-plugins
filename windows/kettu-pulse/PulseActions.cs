@@ -328,7 +328,7 @@ partial class Pulse {
         // A decision is not an acknowledgement. Do not show a success or details frame.
         // Another card may open only when the bridge can accept its independent decision.
         autoShownTokens.Clear();
-        state.expandUntil=0;
+        state.AfterDecision(nowMs);
         hover=false;
         requireLeaveBeforeHover=true;
         CloseApproval(explicitPinned);

@@ -194,6 +194,16 @@ class MonitorState {
     internal Job[] gone=new Job[0];
     public int Finished {get{return gone.Length;}}
     public double expandUntil;
+    Job settledTurn;
+    long settledAt;
+    internal void AfterDecision(long nowMs){
+        expandUntil=0;
+        // v1 cards have no session key. Only quiet one unambiguous local turn,
+        // never infer an owner when multiple local sessions are present.
+        var local=jobs.Where(j=>j.hostId=="local").Take(2).ToArray();
+        settledTurn=local.Length==1 && !local[0].Waiting?local[0]:null;
+        settledAt=nowMs;
+    }
     public void Apply(Options o){
         if(!o.NotifyWaiting)expandUntil=0;
         if(!o.NotifyEnd && Finished>0)gone=new Job[0];
@@ -238,7 +248,15 @@ class MonitorState {
         int waitingRows=active.Count(x=>x.Waiting);
         int extra=s.summary.waiting-waitingRows;
         // A fallback timestamp can change on each update without a new request.
-        bool ask=o.NotifyWaiting && (extra>Waiting-jobs.Count(x=>x.Waiting) || active.Any(x=>x.Waiting &&
+        Job late=null;
+        if(settledTurn!=null){
+            var row=active.FirstOrDefault(x=>x.Key==settledTurn.Key && x.startedAt==settledTurn.startedAt);
+            if(row==null || now>settledAt+4000 || s.updatedAt>settledAt+4000 || row.Waiting){
+                if(row!=null && row.NeedsAuthorization && now<=settledAt+4000 && s.updatedAt<=settledAt+4000)late=row;
+                settledTurn=null;
+            }
+        }
+        bool ask=o.NotifyWaiting && (extra>Waiting-jobs.Count(x=>x.Waiting) || active.Any(x=>x!=late && x.Waiting &&
             (!previous.ContainsKey(x.Key) || !previous[x.Key].Waiting || previous[x.Key].waitingKind!=x.waitingKind)));
         if(ask)expandUntil=t+o.CollapseSeconds;
         if(s.summary.waiting==0)expandUntil=0;

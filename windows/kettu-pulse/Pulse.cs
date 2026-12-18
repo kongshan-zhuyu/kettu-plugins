@@ -482,6 +482,14 @@ partial class Capsule : FrameworkElement {
         dc.DrawLine(pen,new Point(cx,cy-2.2),new Point(cx+3.8,cy+1.6));
         if(IsSingleExpanded)dc.Pop();
     }
+    // Completion notifications may describe a different session or an older turn.
+    // Keep the live snapshot authoritative until there are no active rows.
+    internal bool LiveActivity {get{return job!=null && !job.Ended && job.status!="idle" &&
+        (job.Waiting || active>0 || waiting>0);}}
+    internal bool CompletionNotice {get{
+        string kind=activeToast!=null?activeToast.Kind:inlineWhisperKind;
+        return kind=="done" || kind=="ended";
+    }}
     void DrawCompact(DrawingContext dc,double w){
         double cy=CompactHeight/2.0;
         Fox(dc,10,cy-8,16);
@@ -494,7 +502,7 @@ partial class Capsule : FrameworkElement {
             Text(dc,approvalCount.ToString(),w-23,cy,11.5,"FB8A55",18,true,true);
             return;
         }
-        if(activeToast!=null && !job.Waiting && (activeToast.Kind=="done" || activeToast.Kind=="ended")){
+        if(activeToast!=null && !LiveActivity && CompletionNotice){
             bool success=activeToast.Kind=="done";
             Text(dc,success?"本轮完成":"本轮已结束",34,cy,12,"F2F2F7",w-64,true);
             Box(dc,w-23,cy-3,6,6,3,success?"6FBF8F":"909AAE");
