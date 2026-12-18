@@ -22,9 +22,10 @@ using System;
 using System.IO;
 class Job { public string hostId="local", sessionId="s"; public bool SummaryOnly=false; }
 class Capsule { public Job job=new Job(); public Job[] others=new Job[0]; public int page=0; }
-class SessionTitles { public static string Clean(string s){ return s; } }
 class Test {
     static void Main(string[] args){
+        if (SessionTitles.Clean("a  b") != "a b" || SessionTitles.Clean("token=private") != null)
+            throw new InvalidDataException("production title filter");
         int port = int.Parse(args[0]);
         string mode = args[1];
         PulseBridge link;
@@ -214,15 +215,21 @@ class Test {
     assert.equal(await askAuto('remote'), 'ok')
     assert.equal(await askAuto('notices'), '2')
     assert.equal(await askAuto('card'), 'auto-req-1')
-    for (const key of ['capsuleMode', 'capsuleMotion', 'bandBrightness', 'flowSpeed']) {
-      rt.listeners['settings.changed']({ key })
+    const manifest = JSON.parse(fs.readFileSync(join(__dirname, '../../plugins/kettu-pulse/plugin.json'), 'utf8'))
+    const settings = manifest.extensions['sh.kettu'].settings
+    assert.equal(settings.length, 26)
+    const pending = rt.getSnapshot().cards[0]
+    for (const {key} of settings) {
+      if (key === 'endpoint' || key === 'pairKey') continue
+      rt.listeners['settings.changed']({key})
+      await rt.getTick()()
+      assert.deepEqual(rt.getSnapshot().cards, [pending], key+' preserves token and expiry')
+      assert.equal(await askAuto('card'),pending.id)
     }
-    await rt.getTick()()
-    assert.equal(await askAuto('card'), 'auto-req-1', 'visual edits retain pending approval')
     const ttl = rt.getSnapshot().cards[0].expires - Date.now()
     assert.ok(ttl > 290000 && ttl <= 300500, 'expected 5m TTL')
     assert.equal(await askAuto('allow_once'), 'once')
-    await rt.getTick(); await rt.getTick()()
+    await rt.getTick()()
     // Ensure sync delivers decision + ack
     await rt.getTick()()
     assert.deepEqual(rt.answers.map(x => [x.request, x.decision]), [['auto-req-1', 'allow_once']])
@@ -253,6 +260,7 @@ class Test {
       .replaceAll('49371', String(port2))
     const legSettings = { endpoint: endpoint2, preview: false, pairKey: legacySecret }
     const listeners = {}, answers = []
+    let duringSync, offline=false
     let tick, sync, forged = false, replyText = 'safe', snapshot, shift = 0, reads = 0
     vm.runInNewContext(src2, {
       Date: { now: () => Date.now() + shift },
@@ -269,7 +277,14 @@ class Test {
             case 'network.fetch': {
               const packet = JSON.parse(b.body)
               if (packet.stage === 'sync') { sync = b; snapshot = JSON.parse(packet.body) }
+              assert.equal(a,endpoint2+'/pulse')
+              if (offline) throw Error('simulated disconnect')
               const res = await fetch(a, b)
+              if (packet.stage === 'sync' && duringSync) {
+                const hook=duringSync
+                duringSync=null
+                await hook()
+              }
               return { status: res.status, body: forged && packet.stage === 'sync' ? '{"body":"{}","mac":"fake"}' : await res.text() }
             }
             case 'requests.answer':
@@ -281,8 +296,8 @@ class Test {
       },
       setTimeout: f => { tick = f }
     })
-    const notice = (id, command = 'echo 你好') => listeners['channel.notice']({
-      channel: 'pulse', kind: 'permission', title: '同名',
+    const notice = (id, command = 'echo 你好', title = '同名') => listeners['channel.notice']({
+      channel: 'pulse', kind: 'permission', title,
       request: { kind: 'execute', tool: 'Shell', id, paths: [], command }
     })
     await notice('legacy-cold')
@@ -351,6 +366,38 @@ class Test {
     listeners['settings.changed']({key:'pairKey'})
     await notice('burst-8'); await tick()
     assert.equal(await askLeg('count'), '0', 'pairing reset retires the entire previous queue')
+    // Whitespace and sensitive titles must not consume the first wire batch.
+    // Unicode format marks pass the JS subset but are rejected by the real .NET cleaner.
+    for (const [prefix,title] of [['spaces','任务  标题'],['secret','token=private'],['format','a\u2060b']]) {
+      for (let i=0;i<8;i++) await notice(prefix+i,'echo safe',title)
+      await notice(prefix+'9')
+      await tick()
+      if (prefix==='format') {
+        assert.equal(snapshot.cards.length,8)
+        assert.equal(await askLeg('count'),'0')
+        // Simulate a fresh notification arriving between batches.
+        await notice('format10')
+        await tick()
+        assert.deepEqual(snapshot.cards.map(c=>c.id),['format9','format10'])
+        await notice('format10','changed'); await tick()
+      }
+      assert.equal(await askLeg('card'),prefix+'9')
+      assert.equal(await askLeg('count'),'1')
+      await notice(prefix+'9','changed')
+    }
+    await notice('survivor')
+    await tick()
+    const saved = snapshot.cards[0]
+    await notice('survivor')
+    duringSync=()=>listeners['settings.changed']({key:'opacity'})
+    await tick()
+    assert.deepEqual(snapshot.cards,[saved])
+    assert.equal(await askLeg('deny'),'once')
+    duringSync=()=>listeners['settings.changed']({key:'showPlan'})
+    await tick(); await tick()
+    assert.equal(answers.filter(x=>x.request==='survivor').length,1)
+    await notice('survivor'); await tick()
+    assert.equal(await askLeg('count'),'0')
     shift = -15000
     for(let i=0;i<65;i++)await notice('full-'+i)
     shift = 0
@@ -362,8 +409,13 @@ class Test {
     await notice('before-gap')
     await tick()
     const retained = snapshot.cards[0]
+    offline=true
     shift = 18000
     await tick()
+    listeners['settings.changed']({key:'size'})
+    listeners['settings.changed']({key:'opacity'})
+    listeners['settings.changed']({key:'showPlan'})
+    offline=false
     shift = 0
     await tick()
     assert.deepEqual(snapshot.cards[0],retained,'pending request survives a handshake gap unchanged')
@@ -379,14 +431,20 @@ class Test {
     legSettings.pairKey=legacySecret
     await tick();await tick()
     assert.equal(await askLeg('count'),'0','silent pair change cannot carry over cards')
-    assert.equal(answers.length, 3)
+    await notice('reset-in-flight'); await tick()
+    assert.equal(await askLeg('deny'),'once')
+    duringSync=()=>listeners['settings.changed']({key:'endpoint'})
+    await tick(); await tick()
+    assert.ok(!answers.some(x=>x.request==='reset-in-flight'))
+    assert.equal(snapshot.cards.length,0)
+    assert.equal(answers.length, 4)
   } finally {
     legacyChild.stdin.end()
     await new Promise(r => legacyChild.once('close', r))
   }
 
   fs.rmSync(dir, { recursive: true, force: true })
-  console.log('PASS isolated auto X25519 mutual auth, reconnect, impersonation/wrong-fp rejection, legacy priority & no-downgrade, replay, origin, privacy, notices, 5m TTL, one-shot decisions, queue overflow, 4096+ IDs')
+  console.log('PASS isolated auto X25519 mutual auth, reconnect, impersonation/wrong-fp rejection, legacy priority & no-downgrade, replay, origin, privacy, notices, 5m TTL, one-shot decisions, queue overflow, 4096+ IDs, all 26 settings, in-flight resets, real title rejection and ninth-card delivery')
 }
 
 main().catch(e => { console.error(e); process.exitCode = 1 })

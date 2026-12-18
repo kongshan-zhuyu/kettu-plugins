@@ -99,10 +99,16 @@ function reset(transient = false) {
   sessionKey = null
   sessionFp = null
 }
-// Visual settings belong to the desktop companion. Keep live requests intact.
-const visualKeys = new Set(['capsuleMode', 'capsuleMotion', 'bandBrightness', 'flowSpeed'])
+// These settings cannot change the peer or grant approval rights. Keep
+// unknown changes fail-closed, including changes to the authentication scope.
+const displayKeys = new Set([
+  'preview', 'style', 'size', 'capsuleMode', 'capsuleMotion', 'bandBrightness', 'flowSpeed',
+  'opacity', 'bottom', 'align', 'monitor', 'hoverExpand', 'collapseSeconds', 'hideIdle',
+  'hideFullscreen', 'onlyAlerts', 'notifyWaiting', 'notifyEnd', 'sound', 'showModel',
+  'showDuration', 'showPlan', 'showSessions', 'showSource'
+])
 kettu.on('settings.changed', change => {
-  if (change && (visualKeys.has(change.key) || change.key === 'preview')) return
+  if (change && displayKeys.has(change.key)) return
   reset()
 })
 
@@ -138,6 +144,12 @@ function complete(s, max) {
   return typeof s === 'string' && s.trim() && s.length <= max &&
     !/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff…]|\.\.\.$/.test(s)
 }
+// Match the desktop's exact-title requirement. Never rewrite a request
+// label to make it pass. The receiver remains authoritative for Unicode.
+function approvalTitle(s) {
+  return complete(s, 200) && !s.includes('\u00ad') && s === s.trim().replace(/\s+/g, ' ') &&
+    !/https?:\/\/|[a-z]:[\\/]|\\\\|[\w.+-]+@[\w.-]+\.|(?:sk-|ghp_|github_pat_)[a-z0-9_-]{8,}|(?:token|secret|password|api[_-]?key)\s*[:=]|bearer\s+/i.test(s)
+}
 function redact(s) {
   if (typeof s !== 'string' || !s || /sk-|ghp_|github_pat_|access[-_ ]?key|credential|authorization|cookie|password|token|secret|api[-_ ]?key|bearer|private key|密码|密钥|验证码|口令|:\/\/|[\\/@]|[a-z0-9_=-]{16,}|\d{5}/i.test(s)) return ''
   return s.replace(/[\s\x00-\x1f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').trim().slice(0, 64)
@@ -159,7 +171,7 @@ kettu.on('channel.notice', async n => {
   }
   const r = n.request
   if (n.kind !== 'permission' || !r || !complete(r.id, 200)) return
-  const valid = r.kind === 'execute' && complete(n.title, 200) && complete(r.tool, 200) &&
+  const valid = r.kind === 'execute' && approvalTitle(n.title) && complete(r.tool, 200) &&
     complete(r.command, 2048) && Array.isArray(r.paths) && r.paths.length <= 8 && r.paths.every(p => complete(p, 256))
   const generation = scope
   const id = r.id
@@ -342,10 +354,15 @@ async function exchange() {
   if (generation !== epoch || Math.abs(hello.at - Date.now()) > 3500) throw Error()
   const sent = hello.titles === true ? [...cards.values()].filter(c => c.token).slice(0, batchSize) : []
   const reply = await post('sync', { challenge: hello.challenge, sessions, cards: sent, notices: freshNotices, result })
-  if (reply.challenge !== hello.challenge || Math.abs(hello.at - Date.now()) > 4000) throw Error()
+  if (generation !== epoch || reply.challenge !== hello.challenge || Math.abs(hello.at - Date.now()) > 4000) throw Error()
   result = null
   notices.length = 0
   onlineUntil = hello.titles === true ? Date.now() + 3500 : 0
+  if (Array.isArray(reply.rejected)) {
+    for (const card of sent) {
+      if (reply.rejected.includes(card.token) && cards.get(card.id) === card) cards.delete(card.id)
+    }
+  }
   if (!reply.token) return
   const c = sent.find(x => x.token === reply.token)
   if (!c || cards.get(c.id) !== c || !['allow_once', 'deny'].includes(reply.decision) ||

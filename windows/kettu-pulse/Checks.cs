@@ -593,8 +593,8 @@ partial class Pulse {
                 window.state.Next(Checks.Frame(true,Demo(0)),t,window.options);
             },file+".index",file+".preference");
             var json=new JavaScriptSerializer();
-            const string release="1.2.0";
-            Checks.Check(PluginControl.Version==release,"community gate matches 1.2.0");
+            const string release="1.3.0";
+            Checks.Check(PluginControl.Version==release,"community gate matches 1.3.0");
             var contents=new Map{{"name","kettu-pulse"},{"version",release}};
             var source=new Map{{"kind","kettu"},{"id",listing}};
             var record=new Map{{"id",key},{"source",source},{"development",false},{"enabled",true},
@@ -624,7 +624,7 @@ partial class Pulse {
             Checks.Check(gate.Bind(line,value=>value==line) && File.ReadAllText(binding)==json.Serialize(line),
                 "confirmed binding saves only public source");
             record["revision"]=contents["version"]="1.1.3";save();
-            paused("older plugin with 1.2.0 EXE");
+            paused("older plugin with 1.3.0 EXE");
             Checks.Check(gate.Problem.Contains("版本不匹配"),"community version diagnosis");
             Checks.Check(!gate.Bind(line,accept),"cannot rebind an outdated community install");
             record["revision"]=release;save();paused("plugin contents not yet updated");
@@ -632,7 +632,7 @@ partial class Pulse {
             window.SyncPlugin(2);
             Checks.Check(reads==1 && window.options.Id==key && window.bottom && !window.options.ShowModel &&
                 window.Present(2,false) && File.ReadAllText(binding)==json.Serialize(line),
-                "upgrade to 1.2.0 resumes with original binding and settings");
+                "upgrade to 1.3.0 resumes with original binding and settings");
             window.demoUntil=30;
             record["enabled"]=false;save();paused("disabled clears active demo and task");
             record["enabled"]=true;save();window.SyncPlugin(3);
@@ -650,7 +650,7 @@ partial class Pulse {
             reject(record,"development",true);
             reject(record,"development","false");
             reject(record,"revision","1.1.3");
-            reject(record,"revision","1.2.1");
+            reject(record,"revision","1.3.1");
             reject(record,"enabled","true");
             reject(record,"values",null);
             reject(record,"values",new object[0]);
@@ -659,7 +659,7 @@ partial class Pulse {
             reject(source,"kind","github");
             reject(source,"id","abcdefgh24");
             reject(contents,"name","unrelated");
-            reject(contents,"version","1.2.1");
+            reject(contents,"version","1.3.1");
             plugins[gate.GithubId]=new {id=gate.GithubId,source=new {kind="github",url=PluginControl.Github},
                 enabled=true,contents,values=new {}};
             save();paused("GitHub plus community");
@@ -981,7 +981,7 @@ partial class Pulse {
     }
     void CheckMarketAppearance(Action<object,object> publish){
         var declared=new[]{"capsuleMode","capsuleMotion","bandBrightness","flowSpeed"}.Select(key=>new {key}).ToArray();
-        var current=new {name="kettu-pulse",version="1.2.0",settings=declared};
+        var current=new {name="kettu-pulse",version="1.3.0",settings=declared};
         var legacy=new {name="kettu-pulse",version="1.1.3",settings=new[]{new {key="style"}}};
         var edits=new {capsuleMode="flow",capsuleMotion=false,bandBrightness="70",flowSpeed="150",
             endpoint=PulseBridge.Origin,preview=true,bottom=true};
@@ -1591,6 +1591,18 @@ partial class Pulse {
         state.AfterDecision(PulseBridge.UtcNowMs);
         state.Next(Checks.Frame(true,Demo(1),unrelated),79.36,options);
         Checks.Check(Present(79.36,false) && ui.expanded,"unrelated permission still expands");
+        state=new MonitorState();
+        var decisionTime=PulseBridge.UtcNowMs;
+        state.Next(Checks.Frame(true,Demo(0)),79.37,options);
+        state.AfterDecision(decisionTime);
+        var freshWait=Checks.Frame(true,Demo(1));freshWait.updatedAt=decisionTime+1;
+        state.Next(freshWait,79.38,options);
+        Checks.Check(Present(79.38,false) && ui.expanded,"newer same-turn permission inside four seconds is visible");
+        state.Next(Checks.Frame(true,Demo(0)),79.39,options);
+        state.AfterDecision(decisionTime);
+        var nextTurn=Demo(1);nextTurn.startedAt++;
+        state.Next(Checks.Frame(true,nextTurn),79.395,options);
+        Checks.Check(Present(79.395,false) && ui.expanded,"a different turn cannot inherit stale permission suppression");
         state=new MonitorState();
         var primaryJob=Demo(0);primaryJob.plan=new Plan{done=1,total=4};
         var otherJob=Demo(0);otherJob.sessionId="second";otherJob.plan=new Plan{done=4,total=5};

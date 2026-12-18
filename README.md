@@ -1,14 +1,22 @@
-# Kettu Pulse 1.2.0
+# Kettu Pulse 1.3.0
 
 在 Windows 桌面查看 Kettu 多会话进度、待处理请求和结束提醒。悬停展开，点击「Kettu ↗」返回主窗口。
 
 **请分别安装插件和 Windows 程序。** 市场插件包含设置与脚本，不含 EXE。社区版必须两端同版。若市场仍显示 1.1.3 或新版尚在审核，请保留原配套版本。GitHub 发布不代表社区已上线。
 
-**[下载 KettuPulse.exe · Windows x64](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.2.0/KettuPulse.exe)** · [便携 ZIP](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.2.0/KettuPulse-1.2.0-windows-x64.zip) · [下载 SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.2.0/SHA256SUMS.txt) · [1.2.0 发布页与社区绑定信息](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.2.0) · [仓库](https://github.com/kongshan-zhuyu/kettu-plugins) · [English setup](plugins/kettu-pulse/README.md#english-setup)
+**[下载 KettuPulse.exe · Windows x64](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.3.0/KettuPulse.exe)** · [便携 ZIP](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.3.0/KettuPulse-1.3.0-windows-x64.zip) · [下载 SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.3.0/SHA256SUMS.txt) · [1.3.0 发布页与社区绑定信息](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.3.0) · [仓库](https://github.com/kongshan-zhuyu/kettu-plugins) · [English setup](plugins/kettu-pulse/README.md#english-setup)
+
+## 1.3.0 使用提示
+
+收起时鼠标可穿过胶囊，快速划过不会挡住下方标签页。开启悬停展开后，停留约 180 毫秒可查看详情，未固定时移出约 400 毫秒收起。单击会话只选中该行。点图钉固定，再点图钉、按 Esc 或点击面板外部可解除。需要临时避让时，可在托盘选择「临时避让（10 秒）」。
+
+单会话使用两行详情卡，标准尺寸为 350 × 76 DIP，悬停时显示图钉和返回 Kettu 的入口。多会话列表随行数调整宽度，分别显示各自的计划。极简光带收起后距可用屏幕上沿或下沿约 2 个物理像素。开启计划显示后，光带使用当前优先展示会话的完成数和总数，等待中的会话优先。无有效计划时只显示状态流光，其他会话的进度不会计入。
+
+在插件设置中可选经典黑、流光或极简光带。审批卡自首次收到起最多有效 5 分钟，插件在内存中最多保留 64 张，每批传送 8 张。社区用户从 1.1.3 升级时，请先处理未决请求，核对新增脚本权限，再更新插件和 Windows 程序。
 
 ## 选择使用方式
 
-- **只看进度**。保留本机连接地址为空，使用只读快照。审批请回原会话处理。安装 1.2.0 仍需审阅脚本权限。
+- **只看进度**。保留本机连接地址为空，使用只读快照。审批请回原会话处理。安装 1.3.0 仍需审阅脚本权限。
 - **开启增强功能**。首次需从托盘复制地址并在插件设置中保存。连接后可查看本机会话结束原因，按需开启回复预览和命令审批。已有手动配对请保留原地址和密钥。
 
 [安装、升级与回退](plugins/kettu-pulse/README.md) · [更新日志](CHANGELOG.md) · [Windows 编译与验证](windows/kettu-pulse/README.md) · [问题反馈](https://github.com/kongshan-zhuyu/kettu-plugins/issues/new/choose)

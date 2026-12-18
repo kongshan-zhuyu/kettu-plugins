@@ -18,7 +18,7 @@ using Drawing = System.Drawing;
 
 // Never use a remote session id to look up a local title. Keep only the selected
 // titles in memory and discard them on collapse, failure or a change of source.
-sealed class SessionTitles {
+sealed partial class SessionTitles {
     internal static readonly string IndexPath=Path.Combine(Path.GetDirectoryName(MonitorState.PathName),"sessions.json");
     static readonly string BotsRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"Kettu","bots");
     static readonly Regex BotWorkspace=new Regex(@"\A"+Regex.Escape(BotsRoot)+
@@ -46,13 +46,6 @@ sealed class SessionTitles {
         string title;
         return j.hostId=="local" && !String.IsNullOrEmpty(j.sessionId) &&
             names.TryGetValue(j.sessionId,out title)?title:null;
-    }
-    internal static string Clean(string text){
-        if(String.IsNullOrWhiteSpace(text) || text.Length>1024)return null;
-        var clean=Regex.Replace(text,@"[\s\p{Cc}\p{Cf}]+"," ").Trim();
-        if(clean.Length==0 || Regex.IsMatch(clean,
-            @"(?i)https?://|[a-z]:[\\/]|\\\\|[\w.+-]+@[\w.-]+\.|(?:sk-|ghp_|github_pat_)[a-z0-9_-]{8,}|(?:token|secret|password|api[_-]?key)\s*[:=]|bearer\s+"))return null;
-        return clean;
     }
     static string ReadBotName(string botId){
         const int limit=256*1024;
@@ -251,8 +244,13 @@ class MonitorState {
         Job late=null;
         if(settledTurn!=null){
             var row=active.FirstOrDefault(x=>x.Key==settledTurn.Key && x.startedAt==settledTurn.startedAt);
-            if(row==null || now>settledAt+4000 || s.updatedAt>settledAt+4000 || row.Waiting){
-                if(row!=null && row.NeedsAuthorization && now<=settledAt+4000 && s.updatedAt<=settledAt+4000)late=row;
+            // updatedAt is the snapshot creation time. Only a pre-decision
+            // permission frame can be identified as stale. A newer running
+            // frame also ends this guard before a second request in the turn.
+            if(row==null || now>settledAt+4000 || s.updatedAt>settledAt){
+                settledTurn=null;
+            }else if(row.Waiting){
+                if(row.waitingKind=="permission" && row.NeedsAuthorization)late=row;
                 settledTurn=null;
             }
         }

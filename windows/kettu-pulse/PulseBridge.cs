@@ -10,6 +10,17 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
 
+// Shared by the WPF monitor and the isolated bridge harness.
+sealed partial class SessionTitles {
+    internal static string Clean(string text){
+        if(String.IsNullOrWhiteSpace(text) || text.Length>1024)return null;
+        var clean=Regex.Replace(text,@"[\s\p{Cc}\p{Cf}]+"," ").Trim();
+        if(clean.Length==0 || Regex.IsMatch(clean,
+            @"(?i)https?://|[a-z]:[\\/]|\\\\|[\w.+-]+@[\w.-]+\.|(?:sk-|ghp_|github_pat_)[a-z0-9_-]{8,}|(?:token|secret|password|api[_-]?key)\s*[:=]|bearer\s+"))return null;
+        return clean;
+    }
+}
+
 // One short-lived challenge at a time. Supports legacy manual HMAC pairing (priority, no downgrade)
 // and automatic X25519 mutual authentication (DPAPI desktop private key + host-bound client status fingerprint).
 sealed class PulseBridge {
@@ -300,6 +311,10 @@ sealed class PulseBridge {
                     !String.IsNullOrWhiteSpace(c.id) && !String.IsNullOrWhiteSpace(c.token) &&
                     !String.IsNullOrWhiteSpace(c.tool) && !String.IsNullOrWhiteSpace(c.command) && c.paths!=null &&
                     SessionTitles.Clean(c.title)==c.title && !String.IsNullOrWhiteSpace(c.title)).ToArray():new Card[0];
+                // Report only rejected tokens from this authenticated batch.
+                // Rejection frees a queue slot and must never become a host decision.
+                var rejected=(data.cards??new Card[0]).Where(c=>c!=null && !cards.Contains(c) &&
+                    !String.IsNullOrWhiteSpace(c.token)).Select(c=>c.token).ToArray();
                 if(data.notices!=null){
                     foreach(var n in data.notices){
                         if(n==null || String.IsNullOrWhiteSpace(n.id) || (n.kind!="done" && n.kind!="limit" && n.kind!="error"))continue;
@@ -322,7 +337,7 @@ sealed class PulseBridge {
                 if(choice!=null && (!cards.Any(c=>c.token==choice) || Now-clicked>3500 || Now<clicked)){
                     choice=awaiting=null;Message="请求已失效，请回 Kettu 核实";
                 }
-                body=json.Serialize(new {data.challenge,token=choice,decision});
+                body=json.Serialize(new {data.challenge,token=choice,decision,rejected});
                 choice=decision=null;
             }
             return json.Serialize(new {body,mac=Sign(signKey,"out|"+prefix+body)});
