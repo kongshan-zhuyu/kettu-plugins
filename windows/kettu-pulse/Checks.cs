@@ -1037,8 +1037,9 @@ partial class Pulse {
         Checks.Check(cap.ShowSingleTools,"keyboard focus reveals tools");
         cap.keyboardFocus=false;
         cap.hoverPoint=new Point(20,25);
-        Checks.Check(cap.ShowSingleTools && cap.HitPinButton(new Point(260,50)) && cap.HitDodgeButton(new Point(290,50)) &&
-            cap.HitOpenKettu(new Point(320,50)),"hover reveals separate 27 DIP targets");
+        Checks.Check(cap.ShowSingleTools && !cap.HitPinButton(new Point(260,50)) && cap.HitPinButton(new Point(290,50)) &&
+            cap.HitOpenKettu(new Point(320,50)) && cap.PinButtonRect.Right+3==cap.OpenKettuRect.Left,
+            "hover reveals adjacent single pin and Kettu targets");
         cap.hoverPoint=null;
         cap.appearance.Mode=PulseMode.Flow;
         entry.phase="think";
@@ -1168,7 +1169,15 @@ partial class Pulse {
         first.plan=new Plan{done=2,total=3};
         var other=Demo(0);other.Number=2;other.phase="write";other.sessionId="another";
         other.plan=new Plan{done=1,total=5};other.startedAt=1050000;
-        var cap=new Capsule{job=first,others=new[]{other},expanded=true,active=2,now=1095000};
+        var cap=new Capsule{job=first,others=new[]{other},expanded=true,active=2,unread=7,now=1095000};
+        var pinPoint=new Point(cap.OpenKettuRect.Left-14,19);
+        Checks.Check(cap.HitPinButton(pinPoint) && !cap.HitOpenKettu(pinPoint) &&
+            cap.PinButtonRect.Right+3==cap.OpenKettuRect.Left && !cap.HitPinButton(new Point(pinPoint.X-24,19)),
+            "multi pin and Kettu targets adjacent with previous pin slot reclaimed");
+        cap.approvalCount=1;
+        Checks.Check(cap.ApprovalButtonRect.Right<cap.PinButtonRect.Left && !cap.HitApprovalButton(pinPoint),
+            "approval trigger separated from moved pin");
+        cap.approvalCount=0;
         File.WriteAllText(titleIndex,new JavaScriptSerializer().Serialize(new {version=1,sessions=new[]{
             new {id=first.sessionId,title="研发管家"},new {id=other.sessionId,title="整理项目周报"}}}));
         cap.titles.Update(titleIndex,0,first,cap.others);
@@ -1352,6 +1361,29 @@ partial class Pulse {
         Present(70.92,false);
         StepHover(70.93,away,70930,winRect,true,true);
         Checks.Check(!explicitPinned && mousePassThrough,"outside click dismisses pin");
+        // A pin belongs to the panel, including while finished rows age out.
+        state=new MonitorState();
+        var pinJobs=Enumerable.Range(1,5).Select(i=>{
+            var j=Demo(0);j.sessionId="pin-"+i;return j;
+        }).ToArray();
+        TogglePin();
+        double pinTime=71;
+        foreach(int count in new[]{1,2,5,2,1}){
+            var frame=Checks.Frame(true,pinJobs.Take(count).ToArray());
+            frame.summary.unread=frame.hosts[0].unread=7;
+            state.Next(frame,pinTime,options);
+            Checks.Check(Present(pinTime,false) && ui.expanded && ui.explicitPinned && ui.active==count,
+                "pinned snapshot refresh at "+count+" running");
+            StepHover(pinTime,away,pinTime*1000,winRect);
+            pinTime+=options.CollapseSeconds+1;
+            StepHover(pinTime,away,pinTime*1000,winRect);
+            Checks.Check(Present(pinTime,false) && ui.TotalRows==count && ui.IsSingleExpanded==(count==1) &&
+                ui.expanded && explicitPinned && ui.explicitPinned && !mousePassThrough,
+                "pin survives pointer leave and finished row expiry at "+count+" running");
+        }
+        TogglePin();
+        Checks.Check(Present(pinTime,false) && !explicitPinned && !ui.expanded && mousePassThrough,
+            "second pin click restores compact pass-through");
         // Click-pin + keyboard Up/Down/Esc (clean 4-session two-line showcase)
         state=new MonitorState();
         TogglePin();

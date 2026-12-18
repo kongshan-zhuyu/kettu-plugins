@@ -396,7 +396,7 @@ static class Login {
 
 partial class Pulse : Window {
     internal enum OpenerMode { None, Hover, Pinned, Request }
-    internal const double HoverDwellSec=0.18, HoverLeaveGraceSec=0.40, MaxHoverSpeedPxMs=1.2, DodgeDurationSec=3.5;
+    internal const double HoverDwellSec=0.18, HoverLeaveGraceSec=0.40, MaxHoverSpeedPxMs=1.2;
     internal const int WS_EX_TRANSPARENT=0x00000020, WS_EX_TOOLWINDOW=0x00000080, WS_EX_NOACTIVATE=0x08000000;
     const int VK_LBUTTON=0x01, VK_RBUTTON=0x02, VK_ESCAPE=0x1B;
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -554,7 +554,7 @@ partial class Pulse : Window {
             var pt=e.GetPosition(ui);
             ui.hoverPoint=pt;
             UpdateWaitTip();
-            bool clickable=ui.HitPinButton(pt) || ui.HitDodgeButton(pt) || ui.HitApprovalButton(pt) ||
+            bool clickable=ui.HitPinButton(pt) || ui.HitApprovalButton(pt) ||
                 ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt);
             Cursor=clickable?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;
             ui.InvalidateVisual();
@@ -573,7 +573,6 @@ partial class Pulse : Window {
             if(e.Handled || (!ui.expanded && !approvalOpen))return;
             var pt=e.GetPosition(ui);
             if(ui.HitPinButton(pt))downZone="pin";
-            else if(ui.HitDodgeButton(pt))downZone="dodge";
             else if(ui.HitApprovalButton(pt))downZone="approval";
             else if(ui.HitOpenKettu(pt))downZone="open";
             else if(approvalOpen)downZone=null;
@@ -586,7 +585,6 @@ partial class Pulse : Window {
             if(e.Handled || zone==null)return;
             var pt=e.GetPosition(ui);
             if(zone=="pin" && ui.HitPinButton(pt)){TogglePin();return;}
-            if(zone=="dodge" && ui.HitDodgeButton(pt)){DodgeNow(Now);return;}
             if(zone=="approval" && ui.HitApprovalButton(pt)){ToggleApproval();return;}
             if(zone=="open" && ui.HitOpenKettu(pt)){CloseApproval(false);CollapseToCompact(Now);OpenApp();return;}
             if(approvalOpen)return;
@@ -662,7 +660,7 @@ partial class Pulse : Window {
         SetInteractiveFocus(true);
         if(tray.Visible){Refresh();try{Activate();Focus();}catch{}}
     }
-    internal void DodgeNow(double t,double durationSec=DodgeDurationSec){
+    internal void DodgeNow(double t,double durationSec){
         if(approvalOpen)return;
         explicitPinned=false;
         hover=false;listUntil=0;outsideSince=-1;dwellSince=-1;
@@ -690,7 +688,7 @@ partial class Pulse : Window {
         if(tray.Visible)Refresh();
     }
     internal bool SelectSessionRow(string pressed,Point pt){
-        if(approvalOpen || pressed==null || ui.HitPinButton(pt) || ui.HitDodgeButton(pt) || ui.HitOpenKettu(pt))return false;
+        if(approvalOpen || pressed==null || ui.HitPinButton(pt) || ui.HitOpenKettu(pt))return false;
         int idx=ui.HitRowIndex(pt);
         if(idx<0 || pressed!=ui.RowIdentity(idx) || ui.WaitActionAt(pt)!=null)return false;
         ui.selectedIndex=idx;

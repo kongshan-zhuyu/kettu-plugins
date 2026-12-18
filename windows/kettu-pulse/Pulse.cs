@@ -313,24 +313,12 @@ partial class Capsule : FrameworkElement {
             return new Rect(CardWidth-64,(h-24)/2,52,24);
         }
     }
-    internal Rect DodgeButtonRect {
-        get{
-            if(!ShowHeaderTools)return Rect.Empty;
-            if(IsSingleExpanded){
-                double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
-                return new Rect(CardWidth-69,wy+39,27,27);
-            }
-            return new Rect(OpenKettuRect.Left-25,(Header-24)/2,22,24);
-        }
-    }
     internal Rect PinButtonRect {
         get{
             if(!ShowHeaderTools)return Rect.Empty;
-            if(IsSingleExpanded){
-                double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
-                return new Rect(CardWidth-99,wy+39,27,27);
-            }
-            return new Rect(DodgeButtonRect.Left-24,(Header-24)/2,22,24);
+            var open=OpenKettuRect;
+            double width=IsSingleExpanded?27:22;
+            return new Rect(open.Left-3-width,open.Top,width,open.Height);
         }
     }
     internal Rect ApprovalButtonRect {
@@ -342,7 +330,6 @@ partial class Capsule : FrameworkElement {
     }
     public bool HitApprovalButton(Point pt){return ShowApprovalTrigger && ApprovalButtonRect.Contains(pt);}
     public bool HitPinButton(Point pt){return ShowHeaderTools && PinButtonRect.Contains(pt);}
-    public bool HitDodgeButton(Point pt){return ShowHeaderTools && DodgeButtonRect.Contains(pt);}
     public bool HitOpenKettu(Point pt){return (expanded || approvalOpen) && OpenKettuRect.Contains(pt);}
     internal Rect RowRect(int index){
         if(!expanded || approvalOpen || index<0 || index>=VisibleRowCount)return Rect.Empty;
@@ -470,18 +457,6 @@ partial class Capsule : FrameworkElement {
         dc.DrawLine(pen,new Point(cx,cy+0.6),new Point(cx,cy+4.8));
         if(IsSingleExpanded)dc.Pop();
     }
-    void DrawDodgeButton(DrawingContext dc,Rect r){
-        bool hov=hoverPoint.HasValue && r.Contains(hoverPoint.Value);
-        if(hov)Box(dc,r.X,r.Y,r.Width,r.Height,7,"16FFFFFF");
-        string col=hov?"F2F2F7":IsSingleExpanded?"C6CBD8":"7A7A84";
-        var pen=new Pen(Ink(col),1.35){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};
-        double cx=r.X+r.Width/2, cy=r.Y+r.Height/2;
-        // Upward chevron (collapse / dodge)
-        if(IsSingleExpanded)dc.PushTransform(new ScaleTransform(1.3,1.3,cx,cy));
-        dc.DrawLine(pen,new Point(cx-3.8,cy+1.6),new Point(cx,cy-2.2));
-        dc.DrawLine(pen,new Point(cx,cy-2.2),new Point(cx+3.8,cy+1.6));
-        if(IsSingleExpanded)dc.Pop();
-    }
     // Completion notifications may describe a different session or an older turn.
     // Keep the live snapshot authoritative until there are no active rows.
     internal bool LiveActivity {get{return job!=null && !job.Ended && job.status!="idle" &&
@@ -590,7 +565,6 @@ partial class Capsule : FrameworkElement {
         Text(dc,String.Join("  ·  ",facts.Where(f=>!String.IsNullOrEmpty(f))),16,botY,12.5,"C2C8D6",right-16,false);
         if(!ShowSingleTools)return;
         DrawPinButton(dc,PinButtonRect);
-        DrawDodgeButton(dc,DodgeButtonRect);
         var open=OpenKettuRect;
         bool hot=hoverPoint.HasValue && open.Contains(hoverPoint.Value);
         if(hot)Box(dc,open.X,open.Y,open.Width,open.Height,8,"16FFFFFF");
@@ -627,10 +601,7 @@ partial class Capsule : FrameworkElement {
             Text(dc,btnText,btn.X+17,btn.Y+btn.Height/2,11.5,"FB8A55",btn.Width-30,true);
             Text(dc,approvalOpen?"▴":"▾",btn.Right-13,btn.Y+btn.Height/2,9.5,"FB8A55",11,false);
         }
-        if(ShowHeaderTools){
-            DrawPinButton(dc,PinButtonRect);
-            DrawDodgeButton(dc,DodgeButtonRect);
-        }
+        if(ShowHeaderTools)DrawPinButton(dc,PinButtonRect);
 
         // Quiet borderless "Kettu ↗" link (illuminates only on hover)
         var openR=OpenKettuRect;
