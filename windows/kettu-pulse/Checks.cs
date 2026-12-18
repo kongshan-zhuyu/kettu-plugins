@@ -359,7 +359,7 @@ class Checks {
         var extension=(Map)((Map)root["extensions"])["sh.kettu"];
         var settings=((object[])extension["settings"]).Cast<Map>().ToDictionary(s=>(string)s["key"]);
         Check((string)root["name"]=="kettu-pulse" && (string)root["version"]==typeof(Pulse).Assembly.GetName().Version.ToString(3)
-            && (int)extension["format"]==1 && settings.Count==22 &&
+            && (int)extension["format"]==1 && settings.Count==26 && settings.Count<=64 &&
             (string)settings["endpoint"]["type"]=="url" && (string)settings["pairKey"]["type"]=="secret" &&
             (string)extension["script"]=="./main.js","manifest identity, version and setting count");
         string file=Path.GetTempFileName();
@@ -368,7 +368,7 @@ class Checks {
             var values=new Map();
             var plugins=new Map();
             plugins[gate.GithubId]=new {id=gate.GithubId,source=new {kind="github",url=PluginControl.Github},
-                contents=new {name=root["name"]},enabled=true,values};
+                contents=new {name=root["name"],settings=extension["settings"]},enabled=true,values};
             Func<Options> read=delegate{
                 File.WriteAllText(file,json.Serialize(new {version=1,plugins}));
                 return gate.Read();
@@ -561,6 +561,13 @@ partial class Pulse {
             entries[gate.LocalId]=record(true,new {endpoint=PulseBridge.Origin,preview=false});
             save();window.SyncPlugin(25);
             window.CheckInlineApproval();
+            CheckSetupPanel();
+            window.CheckMarketAppearance((manifest,values)=>{
+                entries[gate.LocalId]=new {id=gate.LocalId,source=local,contents=manifest,enabled=true,values};
+                save();window.SyncPlugin(100);
+            });
+            entries.Clear();save();window.SyncPlugin(101);
+            Checks.Check(gate.Problem.Contains("尚未安装"),"missing plugin diagnosis");
         } finally {
             File.Delete(file+".index");File.Delete(file+".preference");File.Delete(file);
             if(window!=null){window.Cleanup();window.Close();}
@@ -599,6 +606,7 @@ partial class Pulse {
             Func<string,bool> accept=value=>true;
             save();
             paused("unbound despite exact name");
+            Checks.Check(gate.Problem.Contains("来源"),"unbound source diagnosis");
             int prompts=0;
             foreach(string wrong in new[]{line+" extra",line+"\n",line.ToUpperInvariant(),"kettu:abcdefgh24 "+origin,
                 "kettu:abcdefgh01 "+origin,line.Replace("test-only","wrong"),line.Replace("pulse","other")}){
@@ -612,6 +620,7 @@ partial class Pulse {
                 "confirmed binding saves only public source");
             record["revision"]=contents["version"]="1.1.3";save();
             paused("older plugin with 1.2.0 EXE");
+            Checks.Check(gate.Problem.Contains("版本不匹配"),"community version diagnosis");
             Checks.Check(!gate.Bind(line,accept),"cannot rebind an outdated community install");
             record["revision"]=release;save();paused("plugin contents not yet updated");
             contents["version"]=release;save();
@@ -990,6 +999,67 @@ partial class Pulse {
             }
         }finally{Hide();pad.Close();}
     }
+    static void CheckSetupPanel(){
+        var guide=new SetupPanel();
+        var config=new Options{NativeAppearance=true};
+        guide.UpdateState(null,"请安装插件",false,false,false,false,false,false,false);
+        Checks.Check(guide.CopyButton.Visibility==Visibility.Collapsed && guide.Heading.Contains("检查插件"),"missing plugin cannot create pairing");
+        guide.UpdateState(config,null,true,true,false,false,false,false,false);
+        Checks.Check(guide.CopyButton.Visibility==Visibility.Visible &&
+            guide.Heading.Contains("尚未配对"),"offline guide offers optional connection without creating it");
+        Action<string> render=name=>{
+            guide.Measure(new Size(528,Double.PositiveInfinity));
+            var h=Math.Ceiling(guide.DesiredSize.Height);
+            guide.Arrange(new Rect(0,0,528,h));guide.UpdateLayout();
+            var shot=new RenderTargetBitmap(660,(int)Math.Ceiling(h*1.25),120,120,PixelFormats.Pbgra32);
+            shot.Render(guide);
+            SaveAppearanceImage(shot,name);
+        };
+        render("setup-guide");
+        guide.UpdateState(config,null,true,true,false,false,false,false,true);
+        Checks.Check(guide.Heading.Contains("已复制"),"copy feedback waits for verified connection");
+        guide.UpdateState(config,null,true,true,true,false,false,false,false);
+        Checks.Check(guide.CopyButton.Visibility==Visibility.Collapsed && guide.Heading.Contains("旧版"),"guide leaves manual pairing alone");
+        guide.UpdateState(config,null,true,true,false,false,false,true,false);
+        Checks.Check(guide.Heading.Contains("已连接") && guide.CopyButton.Visibility==Visibility.Collapsed,"guide connection confirmed only when live");
+        render("setup-connected");
+        string dir=Path.Combine(Path.GetTempPath(),"pulse-guide-"+Guid.NewGuid().ToString("N"));
+        Checks.Check(ShouldOfferSetup(dir),"first run offers setup");
+        Directory.CreateDirectory(dir);
+        try{
+            foreach(var name in new[]{"setup-seen","auto-ptest.bin","pair-ptest.bin","unpaired-ptest.flag"}){
+                string marker=Path.Combine(dir,name);
+                File.WriteAllText(marker,"");
+                Checks.Check(!ShouldOfferSetup(dir),"skip guide for "+name);
+                File.Delete(marker);
+            }
+        }finally{Directory.Delete(dir);}
+    }
+    void CheckMarketAppearance(Action<object,object> publish){
+        var declared=new[]{"capsuleMode","capsuleMotion","bandBrightness","flowSpeed"}.Select(key=>new {key}).ToArray();
+        var current=new {name="kettu-pulse",version="1.2.0",settings=declared};
+        var legacy=new {name="kettu-pulse",version="1.1.3",settings=new[]{new {key="style"}}};
+        var edits=new {capsuleMode="flow",capsuleMotion=false,bandBrightness="70",flowSpeed="150",
+            endpoint=PulseBridge.Origin,preview=true,bottom=true};
+        try{
+            appearanceMenu.DropDownItems[2].PerformClick();
+            string preference=File.ReadAllText(appearancePath);
+            publish(current,new {});
+            Checks.Check(options.NativeAppearance && !appearanceMenu.Available && ui.appearance.Mode==PulseMode.Classic &&
+                ui.appearance.Motion && ui.appearance.Speed==100 && ui.appearance.Brightness==100,"manifest defaults override old tray preference");
+            publish(current,edits);
+            Checks.Check(ui.appearance.Mode==PulseMode.Flow && !ui.Animate && ui.appearance.Brightness==70 &&
+                ui.appearance.Speed==150 && options.BareLocalEndpoint && options.Preview && bottom,
+                "same-source refresh applies all appearance fields and preserves connection settings");
+            appearanceMenu.DropDownItems[0].PerformClick();
+            Checks.Check(ui.appearance.Mode==PulseMode.Flow && File.ReadAllText(appearancePath)==preference,
+                "stale tray callback cannot overwrite market or old preference");
+            publish(legacy,edits);
+            Checks.Check(!options.NativeAppearance && appearanceMenu.Available && ui.appearance.Mode==PulseMode.Minimal &&
+                options.BareLocalEndpoint,"1.1.3 rollback ignores stale fields and restores tray preference");
+            appearanceMenu.DropDownItems[0].PerformClick();
+        }finally{File.Delete(appearancePath);}
+    }
     void CheckAppearance(){
         var choices=appearanceMenu.DropDownItems;
         try{
@@ -1185,6 +1255,11 @@ partial class Pulse {
         VerifyWholeWindowDpi("single-running");
         var bmpSingleRun=CaptureWholeWindow(1.25);
         ProbeHitTesting("single");
+        var firstKey=ui.RowIdentity(0);
+        Checks.Check(SelectSessionRow(firstKey,new Point(60,22)) && Present(60,false) && ui.expanded &&
+            ui.selectedIndex==0 && !explicitPinned && !mousePassThrough,"single click selects without pinning or dismissal");
+        Checks.Check(!SelectSessionRow(firstKey,new Point(320,50)),"drag into open control is not a row click");
+        ui.selectedIndex=-1;
         OpenApproval(false);
         Checks.Check(Present(60,false) && ui.approvalOpen && !approvalExpired && ui.CardHeight<=140,
             "right-click zero-item approval opens compact drawer");
@@ -1248,6 +1323,20 @@ partial class Pulse {
             HandleKey(System.Windows.Input.Key.Down) && ui.selectedIndex==1 &&
             HandleKey(System.Windows.Input.Key.Up) && ui.selectedIndex==0 &&
             ui.VisibleRowCount==4 && ui.OverflowCount==0 && ui.ShowGroups,"keyboard Up/Down selects 4-row two-line session list");
+        var secondKey=ui.RowIdentity(1);
+        var secondRow=ui.RowRect(1);
+        var secondPoint=new Point(50,secondRow.Y+12);
+        Checks.Check(SelectSessionRow(secondKey,secondPoint) && explicitPinned && ui.selectedIndex==1,
+            "multi row click respects existing pin");
+        var item=ui.others[0];ui.others[0]=ui.others[1];ui.others[1]=item;
+        Checks.Check(!SelectSessionRow(secondKey,secondPoint) && ui.selectedIndex==2,
+            "reorder cancels mismatched release and follows selected identity");
+        string host=item.hostId;item.hostId="remote";
+        ui.ReconcileSelection();
+        item.hostId=host;
+        Checks.Check(ui.selectedIndex==-1,"same session id on different host cannot inherit selection");
+        item=ui.others[0];ui.others[0]=ui.others[1];ui.others[1]=item;
+        ui.selectedIndex=0;
         VerifyWholeWindowDpi("open-4-rows");
         var bmpOpen4=CaptureWholeWindow(1.25);
         Checks.Check(HandleKey(System.Windows.Input.Key.Escape) && openerMode==OpenerMode.None,"Esc collapses click-pinned panel");
@@ -1264,7 +1353,13 @@ partial class Pulse {
         Checks.Check(!hover,"minimal fast entry stays transparent until dwell");
         StepHover(71.80,target,71800,winRect);
         Checks.Check(Present(71.80,false) && ui.expanded && !mousePassThrough,"minimal dwell opens full details");
-        CollapseToCompact(71.81,true);
+        var firstRow=ui.RowRect(0);
+        Checks.Check(SelectSessionRow(ui.RowIdentity(0),new Point(30,firstRow.Y+10)) && Present(71.81,false) &&
+            ui.selectedIndex==0 && !explicitPinned && ui.expanded,"unfixed multi selection keeps window open");
+        RenderAppearance(ui,"row-selected");
+        StepHover(71.82,away,71820,winRect);
+        StepHover(72.23,away,72230,winRect);
+        Checks.Check(!hover && ui.selectedIndex==-1 && mousePassThrough,"selected multi row closes after leave grace");
         ui.appearance.Mode=PulseMode.Classic;
         // Real-event notification queue (2s done, 4s limit, 6s error, priority preemption, hover pause, no disturb when open)
         state=new MonitorState();
@@ -1325,6 +1420,7 @@ partial class Pulse {
             "single-card approval shows safety reminder, current request details only, and remaining count");
         VerifyWholeWindowDpi("single-card-approval");
         ProbeHitTesting("approval");
+        Checks.Check(!SelectSessionRow(firstKey,new Point(60,22)) && approvalOpen,"approval cannot select underlying row");
         StepHover(75.1,away,75100,winRect,true,true);
         HandleKey(System.Windows.Input.Key.Escape);
         Checks.Check(approvalOpen && !mousePassThrough && link.PendingCount==2,"outside click and Escape preserve pending requests");

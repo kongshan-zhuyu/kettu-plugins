@@ -74,7 +74,11 @@ function reset() {
   sessionKey = null
   sessionFp = null
 }
-kettu.on('settings.changed', reset)
+// Visual settings belong to the desktop companion. Keep live requests intact.
+const visualKeys = new Set(['capsuleMode', 'capsuleMotion', 'bandBrightness', 'flowSpeed'])
+kettu.on('settings.changed', change => {
+  if (!change || !visualKeys.has(change.key)) reset()
+})
 
 function pushNotice(item) {
   if (Date.now() >= onlineUntil) return

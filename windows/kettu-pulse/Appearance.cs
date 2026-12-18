@@ -146,6 +146,16 @@ partial class Capsule {
 
 partial class Pulse {
     string appearancePath;
+    Appearance legacyAppearance;
+    void ApplyAppearance(PluginControl.Options current){
+        bool native=current!=null && current.NativeAppearance;
+        appearanceMenu.Available=!native;
+        appearanceMenu.Enabled=!native;
+        ui.appearance=native?new Appearance{
+            Mode=current.CapsuleMode=="flow"?PulseMode.Flow:current.CapsuleMode=="minimal"?PulseMode.Minimal:PulseMode.Classic,
+            Motion=current.CapsuleMotion,Brightness=current.BandBrightness,Speed=current.FlowSpeed
+        }:legacyAppearance;
+    }
     readonly Forms.ToolStripMenuItem appearanceMenu=new Forms.ToolStripMenuItem("胶囊外观");
     void AddAppearanceChoice(Forms.ToolStripMenuItem parent,string caption,Func<bool> selected,Action change){
         var item=new Forms.ToolStripMenuItem(caption);
@@ -153,6 +163,7 @@ partial class Pulse {
         item.Checked=selected();
         parent.DropDownOpening+=delegate{item.Checked=selected();};
         item.Click+=delegate{
+            if(options!=null && options.NativeAppearance)return;
             change();
             try{ui.appearance.Save(appearancePath);}
             catch(IOException){AppearanceWarning();}
@@ -165,7 +176,7 @@ partial class Pulse {
     }
     void InitAppearance(string path){
         appearancePath=path;
-        var settings=ui.appearance=Appearance.Load(path);
+        var settings=legacyAppearance=ui.appearance=Appearance.Load(path);
         menu.Items.Add(appearanceMenu);
         string[] labels={"经典黑","流光","极简光带"};
         foreach(PulseMode mode in Enum.GetValues(typeof(PulseMode)))

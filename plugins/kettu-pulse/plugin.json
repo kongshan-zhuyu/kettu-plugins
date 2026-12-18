@@ -41,7 +41,7 @@
       "events": ["session.started", "session.needsUser", "session.toolFinished", "session.turnEnded"],
       "channels": [{ "id": "pulse", "title": "Windows Pulse · 本机命令审批" }],
       "settings": [
-        { "key": "endpoint", "type": "url", "title": "本机连接地址（从 Pulse 托盘复制，自动认证无需密钥）" },
+        { "key": "endpoint", "type": "url", "title": "本机连接地址（可选）", "description": "只看进度无需填写。增强功能请在 Windows 托盘 → Kettu Pulse → 设置向导复制地址，粘贴到此处并保存。已有配对请保留原地址和密钥。" },
         { "key": "pairKey", "type": "secret", "title": "旧版手动配对密钥（可选，自动认证请留空）" },
         { "key": "preview", "type": "boolean", "title": "展开时预览脱敏回复（需开启标题，仍可能含隐私）", "default": false },
         {
@@ -64,6 +64,50 @@
             { "value": "normal", "title": "标准" },
             { "value": "small", "title": "小" },
             { "value": "large", "title": "大" }
+          ]
+        },
+        {
+          "key": "capsuleMode",
+          "type": "select",
+          "title": "胶囊外观",
+          "default": "classic",
+          "options": [
+            { "value": "classic", "title": "经典黑" },
+            { "value": "flow", "title": "流光" },
+            { "value": "minimal", "title": "极简光带" }
+          ]
+        },
+        {
+          "key": "capsuleMotion",
+          "type": "boolean",
+          "title": "启用胶囊动效",
+          "description": "关闭 Windows 动画时使用静态显示。",
+          "default": true
+        },
+        {
+          "key": "bandBrightness",
+          "type": "select",
+          "title": "光带亮度",
+          "default": "100",
+          "options": [
+            { "value": "100", "title": "100%" },
+            { "value": "40", "title": "40%" },
+            { "value": "70", "title": "70%" },
+            { "value": "125", "title": "125%" },
+            { "value": "150", "title": "150%" }
+          ]
+        },
+        {
+          "key": "flowSpeed",
+          "type": "select",
+          "title": "流光速度",
+          "default": "100",
+          "options": [
+            { "value": "100", "title": "1×" },
+            { "value": "50", "title": "0.5×" },
+            { "value": "75", "title": "0.75×" },
+            { "value": "150", "title": "1.5×" },
+            { "value": "200", "title": "2×" }
           ]
         },
         {

@@ -180,6 +180,11 @@ class Test {
     assert.equal(await askAuto('remote'), 'ok')
     assert.equal(await askAuto('notices'), '2')
     assert.equal(await askAuto('card'), 'auto-req-1')
+    for (const key of ['capsuleMode', 'capsuleMotion', 'bandBrightness', 'flowSpeed']) {
+      rt.listeners['settings.changed']({ key })
+    }
+    await rt.getTick()()
+    assert.equal(await askAuto('card'), 'auto-req-1', 'visual edits retain pending approval')
     const ttl = rt.getSnapshot().cards[0].expires - Date.now()
     assert.ok(ttl > 290000 && ttl <= 300500, 'expected 5m TTL')
     assert.equal(await askAuto('allow_once'), 'once')

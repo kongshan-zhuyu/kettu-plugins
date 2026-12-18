@@ -98,34 +98,30 @@ partial class Pulse {
         }catch{return null;}
     }
     void CopyEndpointUrl(){
-        if(options==null)return;
+        CopyConnectionAddress(false);
+    }
+    bool CopyConnectionAddress(bool fromGuide){
+        if(options==null)return false;
         string id=options.Id;
         if(AutoIdentity.IsUnpaired(AuthDataDir,id)){
-            if(!ConfirmSource("当前来源已解除配对。是否重新启用后台自动认证并生成新本机连接地址？"))return;
-            try{AutoIdentity.ClearUnpaired(AuthDataDir,id);}
-            catch{Forms.MessageBox.Show("无法恢复自动认证状态，请检查目录权限。","Kettu Pulse");return;}
+            if(!ConfirmSource("当前来源已解除配对。是否重新启用后台自动认证并生成新本机连接地址？"))return false;
+            if(options==null || options.Id!=id)return false;
+            try{AutoIdentity.ClearUnpaired(AuthDataDir,id);isUnpairedState=false;}
+            catch{Forms.MessageBox.Show("无法恢复自动认证状态，请检查目录权限。","Kettu Pulse");return false;}
         }
         try{
-            string url;
-            if(AutoIdentity.HasLegacy(AuthDataDir,id)){
-                url=PulseBridge.Origin;
-            }else{
-                autoIdentity=AutoIdentity.LoadOrCreate(AuthDataDir,id,true);
-                url=autoIdentity.EndpointUrl;
-                isUnpairedState=false;
-                Disconnect();
-            }
-            try{Clipboard.SetText(url);}catch{}
-            using(var form=new Forms.Form()){
-                form.Text="Windows Pulse · 本机连接地址（非密钥，仅用于校验本机身份）";
-                form.Width=640;form.Height=155;form.StartPosition=Forms.FormStartPosition.CenterScreen;
-                form.Controls.Add(new Forms.TextBox{ReadOnly=true,Left=14,Top=14,Width=590,Text=url});
-                form.Controls.Add(new Forms.Label{Left=14,Top=50,Width=590,Height=48,
-                    Text="地址已复制到剪贴板。将其粘贴到 Kettu 插件设置「本机连接地址」并保存即可自动双向认证，无需填写配对密钥。"});
-                form.ShowDialog();
-            }
-            SyncPlugin(Now);
-        }catch{Forms.MessageBox.Show("生成本机连接地址失败，请检查当前用户的数据保护和目录权限。","Kettu Pulse");}
+            bool legacy=AutoIdentity.HasLegacy(AuthDataDir,id);
+            string url=legacy?PulseBridge.Origin:AutoIdentity.LoadOrCreate(AuthDataDir,id,true).EndpointUrl;
+            Clipboard.SetText(url);
+            if(!fromGuide)Forms.MessageBox.Show(legacy?
+                "已复制旧版连接地址。请保留原配对密钥。":
+                "已复制本机连接地址。请在 Kettu 市场 → 已安装 → Kettu Pulse → 设置中粘贴到「本机连接地址」并保存。新用户无需填写密钥。",
+                "Kettu Pulse");
+            return true;
+        }catch{
+            Forms.MessageBox.Show("未能复制地址。请检查用户目录权限及剪贴板后重试。","Kettu Pulse");
+            return false;
+        }
     }
     void Pair(){
         if(options==null)return;
@@ -199,13 +195,19 @@ partial class Pulse {
             }
         }else{
             legacyBroken=false;
+            // Snapshot-only users do not need a local identity. Create one only on explicit copy.
+            if(options.EndpointFingerprint==null){
+                if(bridge!=null)Disconnect();
+                autoIdentity=null;
+                return;
+            }
             try{
                 if(autoIdentity==null || pairedId!=id)
-                    autoIdentity=AutoIdentity.LoadOrCreate(dir,id,true);
+                    autoIdentity=AutoIdentity.LoadOrCreate(dir,id,false);
             }catch{
                 autoIdentity=null;Disconnect();return;
             }
-            if(options.EndpointFingerprint==null || options.EndpointFingerprint!=autoIdentity.Fingerprint){
+            if(autoIdentity==null || options.EndpointFingerprint!=autoIdentity.Fingerprint){
                 if(bridge!=null)Disconnect();
                 pairedId=id;
                 return;

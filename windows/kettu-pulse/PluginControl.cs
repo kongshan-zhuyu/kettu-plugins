@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -52,6 +53,9 @@ sealed class PluginControl {
 
     internal sealed class Options {
         public string Id;
+        public bool NativeAppearance, CapsuleMotion=true;
+        public string CapsuleMode="classic";
+        public int BandBrightness=100, FlowSpeed=100;
         public bool LocalEndpoint, BareLocalEndpoint, Preview;
         public string EndpointFingerprint, ClientFingerprint;
         public bool OnlyAlerts, Bottom, HideFullscreen, Sound;
@@ -122,16 +126,29 @@ sealed class PluginControl {
         return selected;
     }
 
+    internal string Problem {get;private set;}
     Options Parse(Map root, Binding binding) {
         if (!Object.Equals(Field(root, "version"), 1)) return null;
         var plugins = Field(root, "plugins") as Map;
         if (plugins == null) return null;
+        Problem="请检查是否只安装了一份 Kettu Pulse，并核对插件来源。社区版需在托盘绑定来源。";
+        if(!plugins.Values.OfType<Map>().Any(p=>Field(Field(p,"contents") as Map,"name") as string=="kettu-pulse")){
+            Problem="尚未安装 Kettu Pulse 插件。请在 Kettu 市场安装并启用，社区版还需在托盘绑定来源。";
+            return null;
+        }
         string id = UniqueSource(plugins, binding);
         if (id == null) return null;
         var record = plugins[id] as Map;
         var source = Field(record, "source") as Map;
         var contents = Field(record, "contents") as Map;
         var values = Field(record, "values") as Map;
+        if(Object.Equals(Field(record,"enabled"),false)){
+            Problem="插件已停用。请在 Kettu 市场的已安装列表中启用 Kettu Pulse。";
+            return null;
+        }
+        if(Field(source,"kind") as string=="kettu" && (Field(record,"revision") as string!=Version ||
+            Field(contents,"version") as string!=Version))
+            Problem="社区插件与 Windows 程序版本不匹配。请使用配套的 "+Version+" 版本。";
         if (!Object.Equals(Field(record, "enabled"), true) || values == null ||
             Field(record, "id") as string != id || Field(contents, "name") as string != "kettu-pulse")
             return null;
@@ -150,9 +167,19 @@ sealed class PluginControl {
                    !Object.Equals(Field(record, "development"), false) ||
                    Field(record, "revision") as string != Version ||
                    Field(contents, "version") as string != Version) return null;
+        Problem="请在 Kettu Pulse 插件设置中检查选项并重新保存。";
         string endpointFp = ParseEndpointFingerprint(Field(values, "endpoint"));
         bool bareLocal = IsBareLocalEndpoint(Field(values, "endpoint"));
+        // The manifest declares capabilities even when Kettu omits untouched defaults
+        // from values. Ignore stale values left behind after a downgrade.
+        var settings=Field(contents,"settings") as object[];
+        bool native=settings!=null && settings.Any(item=>Field(item as Map,"key") as string=="capsuleMode");
         return new Options {
+            NativeAppearance=native,
+            CapsuleMode=native?Choice(values,"capsuleMode","classic","flow","minimal"):"classic",
+            CapsuleMotion=!native || Flag(values,"capsuleMotion",true),
+            BandBrightness=native?Int32.Parse(Choice(values,"bandBrightness","100","40","70","125","150")):100,
+            FlowSpeed=native?Int32.Parse(Choice(values,"flowSpeed","100","50","75","150","200")):100,
             Id=id, Preview=Flag(values,"preview"),
             BareLocalEndpoint=bareLocal,
             EndpointFingerprint=endpointFp,
@@ -230,7 +257,12 @@ sealed class PluginControl {
 
     // No caching across polls. Never log state or other plugins' private settings.
     internal Options Read() {
-        try { return ReadState(LoadBinding()); }
+        Problem="无法读取插件状态或来源绑定。请检查 Kettu 是否已启动、插件是否已安装。";
+        try {
+            var result=ReadState(LoadBinding());
+            if(result!=null)Problem=null;
+            return result;
+        }
         catch (Exception ex) {
             if (ex is OutOfMemoryException) throw;
             return null;

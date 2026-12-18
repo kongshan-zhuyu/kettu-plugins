@@ -195,7 +195,23 @@ partial class Capsule : FrameworkElement {
     public Options options=new Options();
     public bool expanded, demo, notch, approvalOpen, bridgeLive, explicitPinned;
     public bool ended {get{return job!=null && job.Ended;}}
-    public int active, waiting, unread, removed, page, approvalCount, selectedIndex=-1, toastQueued;
+    public int active, waiting, unread, removed, page, approvalCount, toastQueued;
+    string selectedKey;
+    internal string RowIdentity(int index){
+        if(!expanded || approvalOpen || index<0 || index>=VisibleRowCount)return null;
+        return (demo?"demo:":"row:")+Row(index).Key;
+    }
+    internal int selectedIndex {
+        get{
+            if(selectedKey!=null)
+                for(int i=0;i<VisibleRowCount;i++)if(RowIdentity(i)==selectedKey)return i;
+            return -1;
+        }
+        set{selectedKey=RowIdentity(value);}
+    }
+    internal void ReconcileSelection(){
+        if(selectedIndex<0)selectedKey=null;
+    }
     public string bridgeStatus, inlineWhisperKind, inlineWhisperText;
     public double approvalDrawerHeight=260;
     public ToastNotice activeToast;
@@ -522,6 +538,7 @@ partial class Capsule : FrameworkElement {
         }
         var entry=job;
         double topY=wy+23,botY=wy+53;
+        if(selectedIndex==0)Box(dc,6,wy+22,3,32,1.5,"76A9FF");
         Fox(dc,16,topY-9.5,19);
         var stateFt=Format(entry.State,13,entry.Waiting?"FFAC75":"E3E7F2",false);
         double stateX=w-16-stateFt.Width;

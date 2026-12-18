@@ -22,7 +22,7 @@ try {
   </application>
 </assembly>
 '@ | Set-Content -LiteralPath "$out\pulse.manifest" -Encoding ASCII
-    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:out\pulse.manifest /out:out\KettuPulse.exe @refs Appearance.cs Pulse.cs PulseAuth.cs PulseActions.cs PulseBridge.cs Monitor.cs PluginControl.cs Checks.cs
+    & "$fx\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /win32manifest:out\pulse.manifest /out:out\KettuPulse.exe @refs Setup.cs Appearance.cs Pulse.cs PulseAuth.cs PulseActions.cs PulseBridge.cs Monitor.cs PluginControl.cs Checks.cs
     if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
     $assembly = [Reflection.AssemblyName]::GetAssemblyName("$out\KettuPulse.exe")
     $version = $assembly.Version.ToString()
