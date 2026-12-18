@@ -990,7 +990,174 @@ partial class Pulse {
             }
         }finally{Hide();pad.Close();}
     }
+    void CheckAppearance(){
+        var choices=appearanceMenu.DropDownItems;
+        try{
+            Checks.Check(ui.appearance.Mode==PulseMode.Classic && !File.Exists(appearancePath),"no migration or writes on first launch");
+            choices[1].PerformClick();
+            Checks.Check(Appearance.Load(appearancePath).Mode==PulseMode.Flow,"tray persists flow");
+            choices[2].PerformClick();
+            choices[4].PerformClick();
+            ((System.Windows.Forms.ToolStripMenuItem)choices[5]).DropDownItems[1].PerformClick();
+            ((System.Windows.Forms.ToolStripMenuItem)choices[6]).DropDownItems[3].PerformClick();
+            var saved=Appearance.Load(appearancePath);
+            Checks.Check(saved.Mode==PulseMode.Minimal && saved.Brightness==70 && saved.Speed==150 && !saved.Motion,
+                "tray persists minimal, brightness, speed and motion");
+            File.WriteAllText(appearancePath,"Flow|True|999|0");
+            Checks.Check(Appearance.Load(appearancePath).Mode==PulseMode.Classic,"invalid preference falls back to classic");
+            choices[0].PerformClick();choices[4].PerformClick();
+            ((System.Windows.Forms.ToolStripMenuItem)choices[5]).DropDownItems[2].PerformClick();
+            ((System.Windows.Forms.ToolStripMenuItem)choices[6]).DropDownItems[2].PerformClick();
+        }finally{File.Delete(appearancePath);}
+
+        var entry=Demo(0);
+        entry.Number=1;entry.phase="write";entry.model="gpt-6.3-astra";entry.plan=null;
+        var cap=new Capsule{job=entry,active=1,now=1004000,expanded=true};
+        File.WriteAllText(titleIndex,new JavaScriptSerializer().Serialize(new {version=1,sessions=new[]{
+            new {id=entry.sessionId,title="研发管家"}}}));
+        cap.titles.Update(titleIndex,0,entry,new Job[0]);
+        Checks.Check(cap.Heading(entry)=="#1  研发管家" && cap.Signal==PulseSignal.Reply && !cap.PlanFraction.HasValue,
+            "single title and reply phase without invented progress");
+        Checks.Check(!cap.ShowSingleTools,"tools hidden at rest");
+        cap.keyboardFocus=true;
+        Checks.Check(cap.ShowSingleTools,"keyboard focus reveals tools");
+        cap.keyboardFocus=false;
+        cap.hoverPoint=new Point(20,25);
+        Checks.Check(cap.ShowSingleTools && cap.HitPinButton(new Point(260,50)) && cap.HitDodgeButton(new Point(290,50)) &&
+            cap.HitOpenKettu(new Point(320,50)),"hover reveals separate 27 DIP targets");
+        cap.hoverPoint=null;
+        cap.appearance.Mode=PulseMode.Flow;
+        entry.phase="think";
+        Checks.Check(cap.Signal==PulseSignal.Thinking,"think phase");
+        entry.phase="edit";
+        Checks.Check(cap.Signal==PulseSignal.Working,"execution phase");
+        entry.waitingForUser=true;
+        Checks.Check(cap.Signal==PulseSignal.Waiting,"waiting overrides activity");
+        entry.waitingForUser=false;
+        Checks.Check(Capsule.Outcome("end_turn")==PulseSignal.Success && Capsule.Outcome("error")==PulseSignal.Error &&
+            Capsule.Outcome(null)==PulseSignal.Neutral && Capsule.Outcome("cancelled")==PulseSignal.Neutral &&
+            cap.SignalFor(entry.EndNotice(1,5))==PulseSignal.Neutral,"only explicit outcomes signal success or failure");
+        entry.plan=new Plan{total=8,done=0};
+        Checks.Check(cap.PlanFraction==0,"explicit zero has no colored progress");
+        entry.plan.done=8;Checks.Check(cap.PlanFraction==1,"full plan spans full band");
+        entry.plan.done=9;Checks.Check(!cap.PlanFraction.HasValue,"reject excess plan count");
+        entry.plan.done=3;Checks.Check(cap.PlanFraction==.375,"exact plan ratio");
+        cap.active=2;Checks.Check(!cap.PlanFraction.HasValue,"no aggregate guessed from a single job");
+        cap.active=1;cap.options.ShowPlan=false;
+        Checks.Check(!cap.PlanFraction.HasValue,"plan visibility preference respected");
+        cap.options.ShowPlan=true;
+        cap.appearance.Motion=false;
+        var still=Checks.Draw(cap,1.25);
+        cap.tick=1;
+        Checks.Check(still.SequenceEqual(Checks.Draw(cap,1.25)),"motion off remains static");
+        cap.appearance.Motion=true;
+        cap.tick=0;
+        var start=Checks.Draw(cap,1.25);
+        cap.tick=.7;
+        var next=Checks.Draw(cap,1.25);
+        if(cap.Animate)Checks.Check(!next.SequenceEqual(start),"flow changes over time");
+        bool clipped=true;
+        for(int i=0;i<next.Length;i++)if(i/4%438>171 && next[i]!=start[i])clipped=false;
+        Checks.Check(clipped,"animated light stays within 3/8 at 125 percent");
+        cap.appearance.Brightness=40;
+        Checks.Check(!Checks.Draw(cap,1.25).SequenceEqual(next),"brightness changes band pixels");
+        cap.appearance.Brightness=100;
+        cap.appearance.Speed=200;
+        if(cap.Animate)Checks.Check(!Checks.Draw(cap,1.25).SequenceEqual(next),"speed changes highlight position");
+        cap.appearance.Speed=100;
+        entry.phase="write";entry.plan=null;
+        DrawAppearanceSheet(cap);
+        cap.activeToast=new ToastNotice{Kind="error",Title="模拟错误"};
+        Checks.Check(cap.MinimalBar && cap.Signal==PulseSignal.Error,"minimal error is a red band");
+        cap.revealToast=true;
+        Checks.Check(cap.IsGrown && !cap.MinimalBar,"minimal notification details on dwell");
+        cap.activeToast=null;
+        cap.approvalCount=1;
+        Checks.Check(!cap.MinimalBar && cap.Signal==PulseSignal.Waiting,"pending approval badge remains visible in minimal mode");
+        cap.approvalOpen=true;
+        var drawer=Checks.Draw(cap,1.25);
+        cap.appearance.Mode=PulseMode.Classic;
+        Checks.Check(drawer.SequenceEqual(Checks.Draw(cap,1.25)),"approval shell independent of appearance");
+    }
+    static void SaveAppearanceImage(BitmapSource image,string name){
+        var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(image));
+        using(var file=File.Create(name+".png"))enc.Save(file);
+    }
+    static RenderTargetBitmap RenderAppearance(Capsule cap,string name){
+        cap.Width=cap.CardWidth;cap.Height=cap.CardHeight;
+        cap.Measure(new Size(cap.Width,cap.Height));cap.Arrange(new Rect(0,0,cap.Width,cap.Height));
+        cap.InvalidateVisual();cap.UpdateLayout();
+        var shot=new RenderTargetBitmap((int)Math.Ceiling(cap.CardWidth*1.25),(int)Math.Ceiling(cap.CardHeight*1.25),120,120,PixelFormats.Pbgra32);
+        shot.Render(cap);shot.Freeze();
+        SaveAppearanceImage(shot,name);
+        return shot;
+    }
+    void CheckMultiAppearance(){
+        var first=Demo(0);first.Number=1;first.model="gpt-6.3-astra";
+        first.plan=new Plan{done=2,total=3};
+        var other=Demo(0);other.Number=2;other.phase="write";other.sessionId="another";
+        other.plan=new Plan{done=1,total=5};other.startedAt=1050000;
+        var cap=new Capsule{job=first,others=new[]{other},expanded=true,active=2,now=1095000};
+        File.WriteAllText(titleIndex,new JavaScriptSerializer().Serialize(new {version=1,sessions=new[]{
+            new {id=first.sessionId,title="研发管家"},new {id=other.sessionId,title="整理项目周报"}}}));
+        cap.titles.Update(titleIndex,0,first,cap.others);
+        foreach(PulseMode mode in Enum.GetValues(typeof(PulseMode))){
+            cap.appearance.Mode=mode;
+            Checks.Check(!cap.PlanFraction.HasValue && !cap.CompactRows && cap.VisibleRowCount==2,
+                mode+" two rows never borrow a session plan for the whole band");
+            RenderAppearance(cap,"multi-"+mode.ToString().ToLowerInvariant()+"-125");
+            var before=Checks.Draw(cap,1.25);
+            first.plan.done=1;
+            var after=Checks.Draw(cap,1.25);
+            first.plan.done=2;
+            // Only the leading digit at the 14 DIP row inset should change.
+            int width=(int)Math.Ceiling(cap.CardWidth*1.25);
+            bool changed=false,localized=true;
+            for(int i=0;i<before.Length;i++){
+                if(before[i]==after[i])continue;
+                changed=true;
+                int x=i/4%width,y=i/4/width;
+                if(x<15 || x>32 || y<78 || y>104)localized=false;
+            }
+            Checks.Check(changed && localized,mode+" plan edits change only the left-aligned number, never a bar");
+        }
+    }
+    static void DrawAppearanceSheet(Capsule cap){
+        var sheet=new DrawingVisual();
+        using(var dc=sheet.RenderOpen()){
+            dc.DrawRectangle(Capsule.Ink("20283B"),null,new Rect(0,0,780,520));
+            Action<string,string,double,double> place=(name,label,x,y)=>{
+                var shot=RenderAppearance(cap,name);
+                var text=new FormattedText(label,System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,
+                    UiFonts.Medium,13,Capsule.Ink("CCD7ED"),1.25);
+                dc.DrawText(text,new Point(x,y));
+                dc.DrawImage(shot,new Rect(x,y+30,shot.Width,shot.Height));
+            };
+            cap.appearance.Mode=PulseMode.Classic;
+            place("single-classic","经典黑",28,24);
+            cap.hoverPoint=new Point(30,26);
+            place("single-hover","悬停操作",402,24);
+            cap.hoverPoint=null;
+            cap.appearance.Mode=PulseMode.Flow;
+            place("single-flow","流光 · 回复中",28,154);
+            cap.job.phase="think";
+            place("single-think","流光 · 思考中",402,154);
+            cap.job.phase="edit";cap.job.plan=new Plan{total=8,done=3};
+            place("single-plan","流光 · 计划 3 / 8",28,284);
+            cap.job.plan=null;cap.job.waitingForUser=true;cap.job.waitingKind="permission";
+            place("single-wait","流光 · 等待授权",402,284);
+            cap.job.waitingForUser=false;cap.job.phase="write";cap.expanded=false;
+            place("compact-flow","流光 · 收起",28,414);
+            cap.appearance.Mode=PulseMode.Minimal;
+            place("compact-minimal","极简 · 收起",402,414);
+        }
+        var image=new RenderTargetBitmap(975,650,120,120,PixelFormats.Pbgra32);
+        image.Render(sheet);
+        SaveAppearanceImage(image,"appearance-125");
+    }
     void CheckInlineApproval(){
+        CheckAppearance();
+        CheckMultiAppearance();
         CheckAutoAuth();
         string secret=PulseBridge.RandomHex(32);
         var link=new PulseBridge(secret,0);
@@ -1013,7 +1180,7 @@ partial class Pulse {
         state.Next(singleFrame,60,options);
         hover=true;
         Checks.Check(Present(60,false) && ui.expanded && ui.approvalCount==0 && ui.bridgeLive &&
-            !ui.ShowGroups && !ui.ShowApprovalTrigger && ui.CardWidth==312 && ui.CardHeight==68,
+            !ui.ShowGroups && !ui.ShowApprovalTrigger && ui.CardWidth==350 && ui.CardHeight==76,
             "single running session hides footer, redundant group header, and zero-approval orange badge");
         VerifyWholeWindowDpi("single-running");
         var bmpSingleRun=CaptureWholeWindow(1.25);
@@ -1060,6 +1227,10 @@ partial class Pulse {
         StepHover(70.91,away,70910,winRect);
         Checks.Check(Present(70.91,false) && !ui.expanded && mousePassThrough,"400ms outside restores pass-through");
         ProbeHitTesting("collapsed");
+        ui.appearance.Mode=PulseMode.Minimal;
+        Checks.Check(Present(70.91,false) && ui.MinimalBar && mousePassThrough,"minimal stays transparent with original hover area");
+        ProbeHitTesting("minimal");
+        ui.appearance.Mode=PulseMode.Classic;
         TogglePin();
         Present(70.92,false);
         StepHover(70.93,away,70930,winRect,true,true);
@@ -1086,6 +1257,15 @@ partial class Pulse {
         Checks.Check(Present(71.5,false) && !ui.expanded && requireLeaveBeforeHover,"Esc blocks same-frame and stationary re-open");
         StepHover(71.6,away,71600,winRect);
         Checks.Check(!requireLeaveBeforeHover,"leaving re-arms hover");
+        ui.appearance.Mode=PulseMode.Minimal;
+        var target=new Drawing.Point(620,20);
+        StepHover(71.61,target,71610,winRect);
+        StepHover(71.76,target,71760,winRect);
+        Checks.Check(!hover,"minimal fast entry stays transparent until dwell");
+        StepHover(71.80,target,71800,winRect);
+        Checks.Check(Present(71.80,false) && ui.expanded && !mousePassThrough,"minimal dwell opens full details");
+        CollapseToCompact(71.81,true);
+        ui.appearance.Mode=PulseMode.Classic;
         // Real-event notification queue (2s done, 4s limit, 6s error, priority preemption, hover pause, no disturb when open)
         state=new MonitorState();
         var runJob=Demo(0);runJob.sessionId="run-only";runJob.agentId="claude";runJob.model="claude-sonnet-4";runJob.startedAt=nowMs-45000;runJob.plan=new Plan{done=2,total=5};

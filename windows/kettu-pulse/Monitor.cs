@@ -499,6 +499,7 @@ partial class Pulse : Window {
         bottomItem.CheckOnClick=true;
         titlesItem=Item("展开时显示本机会话标题",ToggleTitles);
         titlesItem.Checked=SessionTitles.Enabled(titlePreference);
+        InitAppearance(testPoll==null?Path.Combine(Path.GetDirectoryName(titlePreference),"appearance.txt"):preferencePath+".appearance");
         positionItem=Item("切换位置   中 → 右 → 左",delegate{position=position=="center"?"right":position=="right"?"left":"center";});
         demoItem=Item("演示通知（9 秒）",delegate{demoUntil=Now+9;dodgeUntil=0;});
         menu.Items.Add(new Forms.ToolStripSeparator());
@@ -516,7 +517,7 @@ partial class Pulse : Window {
         if(testPoll!=null)return;
         tray.Icon=IconForTray();tray.Text="Kettu Pulse";tray.ContextMenuStrip=menu;tray.Visible=true;
         tray.DoubleClick+=delegate{OpenApp();};
-        MouseMove+=(sender,e)=>{
+        System.Windows.Input.MouseEventHandler updatePointer=(sender,e)=>{
             var pt=e.GetPosition(ui);
             ui.hoverPoint=pt;
             bool clickable=ui.HitPinButton(pt) || ui.HitDodgeButton(pt) || ui.HitApprovalButton(pt) ||
@@ -524,6 +525,8 @@ partial class Pulse : Window {
             Cursor=clickable?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;
             ui.InvalidateVisual();
         };
+        MouseEnter+=updatePointer;
+        MouseMove+=updatePointer;
         MouseLeave+=delegate{
             ui.hoverPoint=null;
             Cursor=System.Windows.Input.Cursors.Arrow;
@@ -678,7 +681,8 @@ partial class Pulse : Window {
         if(lastCursorMs>=0){
             double dt=Math.Max(1.0,cursorMs-lastCursorMs);
             double dist=Math.Sqrt(Math.Pow(cursor.X-lastCursorPos.X,2)+Math.Pow(cursor.Y-lastCursorPos.Y,2));
-            smoothedSpeed=smoothedSpeed*0.55+(dist/dt)*0.45;
+            // A stationary pointer has already stopped, regardless of its entry speed.
+            smoothedSpeed=dist==0?0:smoothedSpeed*0.55+(dist/dt)*0.45;
         }else smoothedSpeed=0;
         lastCursorPos=cursor;lastCursorMs=cursorMs;
 
@@ -740,7 +744,7 @@ partial class Pulse : Window {
         // When already expanded or approving, do not interrupt with a popup — show quiet inline whisper.
         if(ui.expanded || approvalOpen){
             ui.inlineWhisperKind=kind;
-            string prefix=kind=="error"?"出错":kind=="limit"?"额度预警":"完成";
+            string prefix=kind=="error"?"出错":kind=="limit"?"额度预警":kind=="done"?"完成":"结束";
             ui.inlineWhisperText=String.IsNullOrEmpty(title)?prefix:prefix+" · "+title;
             inlineWhisperUntil=t+3.5;
             return;
@@ -752,6 +756,7 @@ partial class Pulse : Window {
             Title=title??"",
             Body=body??"",
             Priority=ToastNotice.PriorityOf(kind),
+            Started=t,
             DurationMs=ToastNotice.DurationOf(kind),
             RemainingMs=ToastNotice.DurationOf(kind),
             Paused=pointerInside
@@ -1014,7 +1019,8 @@ partial class Pulse : Window {
         if(job==null && (approvalOpen || activeToast!=null))job=new Job{status="idle",hostId="local"};
         if(job==null){ReleaseAllCapture();SetInteractiveFocus(false);SetMousePassThrough(true);ui.titles.Clear();return false;}
         bool pinned=explicitPinned && !demo && !approvalOpen && !dodged;
-        bool expand=approvalOpen || pinned || demo || manual || (!dodged && options.HoverExpand && hover)
+        bool showToast=activeToast!=null && ui.appearance.Mode==PulseMode.Minimal;
+        bool expand=approvalOpen || pinned || demo || manual || (!dodged && !showToast && options.HoverExpand && hover)
             || (!dodged && job.Waiting && t<state.expandUntil) || (!dodged && state.gone.Any(x=>t<x.endExpandedUntil));
         if(!expand && openerMode==OpenerMode.Pinned){explicitPinned=false;openerMode=OpenerMode.None;SetInteractiveFocus(false);}
         ui.options=options;ui.notch=!bottom && options.Style=="notch";
@@ -1030,6 +1036,7 @@ partial class Pulse : Window {
         ui.bridgeLive=bridge!=null && bridge.IsLive;
         ui.bridgeStatus=ConnectionStatus();
         ui.activeToast=!expand && !ui.approvalOpen && !demo && !dodged?activeToast:null;
+        ui.revealToast=hover;
         ui.toastQueued=toastQueue.Count;
         // Native OS click-through when compact or non-interactive toast; interactive when expanded or approving!
         SetMousePassThrough(!ui.approvalOpen && !expand);
@@ -1048,7 +1055,8 @@ partial class Pulse : Window {
         else ui.titles.Clear();
         if(ui.selectedIndex>=ui.VisibleRowCount)ui.selectedIndex=-1;
         ui.now=demo?1124000:DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        ui.tick=SystemParameters.ClientAreaAnimation?t:0;
+        ui.keyboardFocus=IsKeyboardFocusWithin;
+        ui.tick=ui.Animate?t:0;
         double cw=ui.CardWidth,ch=ui.CardHeight;
         ui.Width=cw;ui.Height=ch;
         root.Width=cw;root.Height=ch;
@@ -1065,12 +1073,18 @@ partial class Pulse : Window {
         if(bridge==null)return;
         foreach(var n in bridge.DrainNotices()){
             string title=n.title;
+            // "done" also includes cancellations. Require a matching local turn outcome.
+            string kind=n.kind;
+            if(kind=="done"){
+                var row=String.IsNullOrEmpty(n.sessionId)?null:bridge.Find(new Job{hostId="local",sessionId=n.sessionId});
+                if(row==null || row.at!=n.at || row.outcome!="end_turn")kind="ended";
+            }
             string body=n.body;
             if(String.IsNullOrEmpty(title) && !String.IsNullOrEmpty(n.sessionId)){
                 var match=state.jobs.Concat(state.gone).FirstOrDefault(j=>j.hostId=="local" && j.sessionId==n.sessionId);
-                title=match!=null?ui.Heading(match):(n.kind=="error"?"会话出错":"本轮已完成");
+                title=match!=null?ui.Heading(match):(kind=="error"?"会话出错":kind=="done"?"本轮已完成":"本轮结束");
             }
-            EnqueueToast(n.id,n.sessionId,n.kind,title,body,t);
+            EnqueueToast(n.id,n.sessionId,kind,title,body,t);
         }
     }
     bool refreshing;
@@ -1103,7 +1117,7 @@ partial class Pulse : Window {
             if(escPressed && !menu.Visible){
                 ReleaseAllCapture();
                 if(approvalOpen && PendingApprovalCount()==0)CloseApproval(false);
-                else if(ui.expanded && !approvalOpen)CollapseToCompact(t,false);
+                else if((ui.expanded || hover) && !approvalOpen)CollapseToCompact(t,false);
             }
             StepHover(t,Forms.Cursor.Position,clock.ElapsedMilliseconds,Desktop.Actual(hwnd),lDown || rDown,outsideClick,menu.Visible);
         }else{
@@ -1134,7 +1148,12 @@ partial class Pulse : Window {
         bool modeChanged=!IsVisible || ui.expanded!=wasExpanded || ui.IsGrown!=wasGrown || ui.approvalOpen!=wasApproval;
         Position(display);
         if(!IsVisible){Show();Position(display);}
-        if(modeChanged && SystemParameters.ClientAreaAnimation){
+        if(!ui.Animate && scale.HasAnimatedProperties){
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);
+            shift.BeginAnimation(TranslateTransform.YProperty,null);
+        }
+        if(modeChanged && ui.Animate){
             root.RenderTransformOrigin=new Point(.5,bottom?1:0);
             var ease=new CubicEase{EasingMode=EasingMode.EaseOut};
             var dur=TimeSpan.FromMilliseconds(260);

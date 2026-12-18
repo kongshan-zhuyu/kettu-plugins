@@ -21,6 +21,7 @@
 !/windows/
 !/windows/kettu-pulse/
 !/windows/kettu-pulse/Pulse.cs
+!/windows/kettu-pulse/Appearance.cs
 !/windows/kettu-pulse/PulseAuth.cs
 !/windows/kettu-pulse/PulseBridge.cs
 !/windows/kettu-pulse/PulseActions.cs
