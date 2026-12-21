@@ -366,6 +366,8 @@ static class Desktop {
         double units=display.dpi/96;
         double ratio=Math.Min(units*scale,Math.Min(a.Width/width,a.Height/height));
         int w=(int)Math.Round(width*ratio),h=(int)Math.Round(height*ratio);
+        // Keep physical window width even so centered placement avoids 0.5px jitter.
+        if(w>0 && w<a.Width)w=(w+1)&~1;
         int mx=Math.Min(a.Width-w,(int)Math.Round(16*units));
         int my=Math.Min(a.Height-h,minimal?2:(int)Math.Round(8*units));
         int x=align=="right"?a.Right-w-mx:align=="left"?a.Left+mx:a.Left+(a.Width-w)/2;
@@ -431,7 +433,7 @@ partial class Pulse : Window {
     readonly PluginControl control;
     readonly Action<double> pollSnapshot;
     readonly string titleIndex, titlePreference;
-    readonly Forms.ToolStripMenuItem alertsItem, bottomItem, positionItem, demoItem, listItem, dodgeItem, loginItem, titlesItem;
+    readonly Forms.ToolStripMenuItem alertsItem, bottomItem, positionItem, demoItem, listItem, pinItem, dodgeItem, loginItem, titlesItem;
     PluginControl.Options options;
     readonly Stopwatch clock=Stopwatch.StartNew();
     readonly DispatcherTimer timer=new DispatcherTimer();
@@ -440,7 +442,7 @@ partial class Pulse : Window {
     Drawing.Point lastCursorPos;
     long stamp=-1;
     bool alive, onlyAlerts, bottom, pointerInside, interactiveFocused;
-    bool lastLeftDown, lastRightDown, lastEscDown;
+    bool lastLeftDown, lastRightDown, lastEscDown, warmZone;
     string position, downZone;
     readonly System.Windows.Controls.ToolTip waitTip=new System.Windows.Controls.ToolTip{
         Content="仅打开 Kettu，请在主窗口找到对应会话处理。不会自动授权。",
@@ -452,8 +454,12 @@ partial class Pulse : Window {
             waitTip.IsOpen=false;
             return;
         }
+        double ox,oy;
+        CardOffset(out ox,out oy);
+        var wr=ui.WaitActionRect(ui.HitRowIndex(ui.hoverPoint.Value));
+        wr.Offset(ox,oy);
         waitTip.PlacementTarget=ui;
-        waitTip.PlacementRectangle=ui.WaitActionRect(ui.HitRowIndex(ui.hoverPoint.Value));
+        waitTip.PlacementRectangle=wr;
         waitTip.IsOpen=true;
     }
     IntPtr hwnd;
@@ -522,6 +528,8 @@ partial class Pulse : Window {
             review.Enabled=options!=null;
             int pending=PendingApprovalCount();
             review.Text=pending>0?"查看命令审批（"+pending+" 待处理）":"查看命令审批（暂无待审批）";
+            pinItem.Enabled=options!=null && !approvalOpen;
+            pinItem.Checked=explicitPinned;
             bridgeStatusItem.Text="连接状态："+ConnectionStatus();
             copyUrlItem.Text=isUnpairedState?"启用自动认证并复制本机地址…":"复制本机连接地址（自动认证）";
         };
@@ -535,6 +543,7 @@ partial class Pulse : Window {
             ui.selectedIndex=-1;
             if(tray.Visible)Refresh();
         });
+        pinItem=Item("固定展开",TogglePin);
         dodgeItem=Item("临时避让（10 秒）",delegate{
             if(options==null)return;
             DodgeNow(Now,10.0);
@@ -562,13 +571,14 @@ partial class Pulse : Window {
             loginItem.Text=login.HasValue?"登录时启动（当前用户）":"登录启动项不可用或路径不同";
         };
         if(testPoll!=null)return;
+        ui.canvasMode=true;
         tray.Icon=IconForTray();tray.Text="Kettu Pulse";tray.ContextMenuStrip=menu;tray.Visible=true;
         tray.DoubleClick+=delegate{OpenApp();};
         System.Windows.Input.MouseEventHandler updatePointer=(sender,e)=>{
-            var pt=e.GetPosition(ui);
-            ui.hoverPoint=pt;
+            var pt=ToCardPoint(e.GetPosition(ui));
+            ui.UpdateHoverRow(pt);
             UpdateWaitTip();
-            bool clickable=ui.HitPinButton(pt) || ui.HitApprovalButton(pt) ||
+            bool clickable=ui.HitApprovalButton(pt) ||
                 ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt);
             Cursor=clickable?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;
             ui.InvalidateVisual();
@@ -576,7 +586,7 @@ partial class Pulse : Window {
         MouseEnter+=updatePointer;
         MouseMove+=updatePointer;
         MouseLeave+=delegate{
-            ui.hoverPoint=null;
+            ui.UpdateHoverRow(null);
             waitTip.IsOpen=false;
             downZone=null;
             Cursor=System.Windows.Input.Cursors.Arrow;
@@ -585,20 +595,29 @@ partial class Pulse : Window {
         LostMouseCapture+=delegate{downZone=null;};
         MouseLeftButtonDown+=(sender,e)=>{
             if(e.Handled || (!ui.expanded && !approvalOpen))return;
-            var pt=e.GetPosition(ui);
-            if(ui.HitPinButton(pt))downZone="pin";
-            else if(ui.HitApprovalButton(pt))downZone="approval";
+            var pt=ToCardPoint(e.GetPosition(ui));
+            if(ui.HitApprovalButton(pt))downZone="approval";
             else if(ui.HitOpenKettu(pt))downZone="open";
             else if(approvalOpen)downZone=null;
             else if(ui.HitMoreRow(pt))downZone="more";
-            else downZone=ui.WaitActionAt(pt)??ui.RowIdentity(ui.HitRowIndex(pt));
+            else{
+                string wait=ui.WaitActionAt(pt);
+                int idx=ui.HitRowIndex(pt);
+                if(e.ClickCount==2 && wait==null && idx>=0){
+                    downZone=null;
+                    e.Handled=true;
+                    CollapseToCompact(Now);
+                    OpenApp();
+                    return;
+                }
+                downZone=wait??ui.RowIdentity(idx);
+            }
         };
         MouseLeftButtonUp+=(sender,e)=>{
             string zone=downZone;
             downZone=null;
             if(e.Handled || zone==null)return;
-            var pt=e.GetPosition(ui);
-            if(zone=="pin" && ui.HitPinButton(pt)){TogglePin();return;}
+            var pt=ToCardPoint(e.GetPosition(ui));
             if(zone=="approval" && ui.HitApprovalButton(pt)){ToggleApproval();return;}
             if(zone=="open" && ui.HitOpenKettu(pt)){CloseApproval(false);CollapseToCompact(Now);OpenApp();return;}
             if(approvalOpen)return;
@@ -694,6 +713,7 @@ partial class Pulse : Window {
         hover=false;listUntil=0;outsideSince=-1;dwellSince=-1;
         openerMode=OpenerMode.None;
         ui.selectedIndex=-1;
+        ui.UpdateHoverRow(null);
         demoUntil=state.expandUntil=0;
         requireLeaveBeforeHover=!clearRequireLeave;
         ReleaseAllCapture();
@@ -732,6 +752,11 @@ partial class Pulse : Window {
         if(key==System.Windows.Input.Key.Up){
             ui.selectedIndex=ui.selectedIndex<=0?vis-1:ui.selectedIndex-1;
             ui.InvalidateVisual();return true;
+        }
+        if(key==System.Windows.Input.Key.Enter && ui.selectedIndex>=0){
+            CollapseToCompact(Now);
+            if(tray.Visible)OpenApp();
+            return true;
         }
 
         return false;
@@ -927,6 +952,7 @@ partial class Pulse : Window {
         SyncPlugin(Now);
     }
     public void Cleanup(){
+        StopMorph(false);
         if(setup!=null)setup.Close();
         Disconnect();timer.Stop();tray.Visible=false;var icon=tray.Icon;tray.Dispose();if(icon!=null)icon.Dispose();menu.Dispose();
     }
@@ -1019,6 +1045,7 @@ partial class Pulse : Window {
         };
     }
     void ResetMonitor(){
+        StopMorph(false);
         if(IsVisible)Hide();
         CloseApproval(false);
         ReleaseAllCapture();
@@ -1026,11 +1053,12 @@ partial class Pulse : Window {
         SetMousePassThrough(true);
         state=new MonitorState();
         ui.titles.Clear();
-        ui.job=ui.recent=null;
+        ui.job=ui.recent=ui.toastJob=null;
         ui.others=Empty;
         ui.page=0;ui.selectedIndex=-1;
         ui.active=ui.waiting=ui.unread=ui.removed=ui.approvalCount=ui.toastQueued=0;
-        ui.demo=ui.expanded=ui.approvalOpen=ui.bridgeLive=ui.explicitPinned=explicitPinned=hover=pointerInside=requireLeaveBeforeHover=false;
+        ui.demo=ui.expanded=ui.approvalOpen=ui.bridgeLive=ui.explicitPinned=ui.dwellActive=explicitPinned=hover=pointerInside=requireLeaveBeforeHover=warmZone=false;
+        ui.UpdateHoverRow(null);
         ui.bridgeStatus=ui.inlineWhisperKind=ui.inlineWhisperText=null;
         ui.activeToast=activeToast=null;toastQueue.Clear();
         openerMode=OpenerMode.None;
@@ -1043,7 +1071,7 @@ partial class Pulse : Window {
         var current=control.Read();
         ApplyAppearance(current);
         bool enabled=current!=null;
-        alertsItem.Enabled=bottomItem.Enabled=positionItem.Enabled=demoItem.Enabled=listItem.Enabled=dodgeItem.Enabled=enabled;
+        alertsItem.Enabled=bottomItem.Enabled=positionItem.Enabled=demoItem.Enabled=listItem.Enabled=pinItem.Enabled=dodgeItem.Enabled=enabled;
         if(!enabled){
             Disconnect();
             if(options!=null)ResetMonitor();
@@ -1112,6 +1140,9 @@ partial class Pulse : Window {
         ui.bridgeLive=bridge!=null && bridge.IsLive;
         ui.bridgeStatus=ConnectionStatus();
         ui.activeToast=!expand && !ui.approvalOpen && !demo && !dodged?activeToast:null;
+        ui.toastJob=ui.activeToast!=null && !String.IsNullOrEmpty(ui.activeToast.SessionId)?
+            state.jobs.Concat(state.gone).FirstOrDefault(j=>j.hostId=="local" && j.sessionId==ui.activeToast.SessionId):null;
+        ui.dwellActive=dwellSince>=0 && !expand && !ui.approvalOpen && !ui.IsGrown;
         ui.revealToast=hover;
         ui.toastQueued=toastQueue.Count;
         // Native OS click-through when compact or non-interactive toast; interactive when expanded or approving!
@@ -1127,8 +1158,10 @@ partial class Pulse : Window {
                 for(int i=0;i<ui.others.Length;i++)ui.others[i].Number=i+2;
             }
         }
-        if(expand && !demo && titlesItem.Checked)ui.titles.Update(titleIndex,t,job,ui.others);
-        else ui.titles.Clear();
+        if((expand || (dwellSince>=0 && !ui.approvalOpen)) && !demo && titlesItem.Checked){
+            if(expand)ui.titles.Update(titleIndex,t,job,ui.others);
+            else if(state.jobs.Length>0)ui.titles.Update(titleIndex,t,state.jobs[0],state.jobs.Skip(1).ToArray());
+        }else ui.titles.Clear();
         ui.ReconcileSelection();
         if(waitTip.IsOpen)UpdateWaitTip();
         if(downZone!=null && downZone.StartsWith("wait:",StringComparison.Ordinal) &&
@@ -1136,12 +1169,227 @@ partial class Pulse : Window {
         ui.now=demo?1124000:DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         ui.keyboardFocus=IsKeyboardFocusWithin;
         ui.tick=ui.Animate?t:0;
+        ui.morphAlign=position;
+        ui.morphBottom=bottom;
         double cw=ui.CardWidth,ch=ui.CardHeight;
-        ui.Width=cw;ui.Height=ch;
-        root.Width=cw;root.Height=ch;
+        if(!ui.canvasMode && !ui.morphing){
+            ui.Width=cw;ui.Height=ch;
+            root.Width=cw;root.Height=ch;
+        }
         Opacity=dodged?Math.Min(options.Opacity/100.0,0.36):options.Opacity/100.0;
         ui.InvalidateVisual();
         return true;
+    }
+    const double CanvasW=432, CanvasH=492;
+    bool morphHooked, lastPlacedBottom, lastPlacedNotch;
+    double morphStart, morphDuration, morphStartW, morphStartH, morphStartR;
+    double morphEnvW, morphEnvH, morphTargetR, lastStaticW, lastStaticH, lastStaticR, lastPlacedScale=-1;
+    string lastPlacedAlign;
+    Drawing.Rectangle lastPlacedWork;
+    Desktop.Display lastDisplay;
+    void CardOffset(out double ox,out double oy){
+        if(!ui.canvasMode){ox=0;oy=0;return;}
+        double tw=ui.morphing?ui.morphTargetW:ui.CardWidth;
+        double th=ui.morphing?ui.morphTargetH:ui.CardHeight;
+        ox=Capsule.AlignOffsetX(root.Width,tw,position);
+        oy=bottom?Math.Max(0,root.Height-th):0;
+    }
+    Point ToCardPoint(Point raw){
+        double ox,oy;
+        CardOffset(out ox,out oy);
+        return new Point(raw.X-ox,raw.Y-oy);
+    }
+    void SyncApprovalMargin(double targetW,double targetH){
+        if(approvalHost==null)return;
+        double ox=ui.canvasMode?Capsule.AlignOffsetX(root.Width,targetW,position):0;
+        double oy=ui.canvasMode && bottom?Math.Max(0,root.Height-targetH):0;
+        approvalHost.HorizontalAlignment=HorizontalAlignment.Left;
+        approvalHost.VerticalAlignment=VerticalAlignment.Top;
+        approvalHost.Margin=new Thickness(ox+16,oy+Capsule.ApprovalHeader+10,0,0);
+    }
+    void EnsureCanvasPlaced(Desktop.Display display){
+        double units=display.dpi/96.0;
+        double maxH=Math.Max(160,Math.Floor(display.work.Height/(units*Math.Max(0.5,options.Scale))));
+        double ch=Math.Min(CanvasH,maxH);
+        double cw=Math.Min(CanvasW,Math.Max(228,Math.Floor(display.work.Width/(units*Math.Max(0.5,options.Scale)))));
+        bool notchTop=!bottom && ui.notch;
+        bool needPlace=lastPlacedWork!=display.work || lastPlacedAlign!=position ||
+            lastPlacedBottom!=bottom || lastPlacedNotch!=notchTop ||
+            Math.Abs(lastPlacedScale-options.Scale)>0.001 ||
+            Math.Abs(root.Width-cw)>=1 || Math.Abs(root.Height-ch)>=1;
+        if(!needPlace)return;
+        ui.Width=cw;ui.Height=ch;
+        root.Width=cw;root.Height=ch;
+        var r=Desktop.Layout(display,cw,ch,options.Scale,position,bottom,notchTop,false);
+        if(hwnd==IntPtr.Zero)new WindowInteropHelper(this).EnsureHandle();
+        Desktop.Place(hwnd,r);
+        lastPlacedWork=display.work;lastPlacedAlign=position;
+        lastPlacedBottom=bottom;lastPlacedNotch=notchTop;lastPlacedScale=options.Scale;
+    }
+    static double SmoothStep(double edge0,double edge1,double x){
+        if(edge1<=edge0)return x>=edge1?1:0;
+        double t=Math.Max(0,Math.Min(1,(x-edge0)/(edge1-edge0)));
+        return t*t*(3-2*t);
+    }
+    static double EaseExpand(double u){
+        if(u<=0)return 0;if(u>=1)return 1;
+        // Normalized exponential ease-out approximating Dynamic Island spring settle.
+        double k=1.0-Math.Pow(2.0,-8.5);
+        return (1.0-Math.Pow(2.0,-8.5*u))/k;
+    }
+    static double EaseCollapse(double u){
+        if(u<=0)return 0;if(u>=1)return 1;
+        return 1.0-Math.Pow(1.0-u,3.6);
+    }
+    void PositionSize(Desktop.Display display,double w,double h){
+        var r=Desktop.Layout(display,w,h,options.Scale,position,bottom,ui.notch,ui.MinimalBar);
+        if(hwnd==IntPtr.Zero)new WindowInteropHelper(this).EnsureHandle();
+        Desktop.Place(hwnd,r);
+    }
+    Drawing.Rectangle ActiveHoverRect(Desktop.Display display){
+        if(!ui.canvasMode && !ui.morphing)return Desktop.Actual(hwnd);
+        double w=ui.morphing?ui.morphCurW:(ui.MinimalBar?Capsule.CompactWidth:ui.CardWidth);
+        double h=ui.morphing?ui.morphCurH:(ui.MinimalBar?Capsule.CompactHeight:ui.CardHeight);
+        var winRect=Desktop.Actual(hwnd);
+        if(winRect.Width<=0 || root.Width<=0 || root.Height<=0)return winRect;
+        double sx=winRect.Width/root.Width;
+        double sy=winRect.Height/root.Height;
+        double ox=Capsule.AlignOffsetX(root.Width,w,position);
+        double oy=bottom?Math.Max(0,root.Height-h):0;
+        return new Drawing.Rectangle(
+            winRect.Left+(int)Math.Round(ox*sx),
+            winRect.Top+(int)Math.Round(oy*sy),
+            Math.Max(1,(int)Math.Round(w*sx)),
+            Math.Max(1,(int)Math.Round(h*sy)));
+    }
+    ImageSource CaptureGhost(double w,double h){
+        try{
+            if(!IsVisible || w<40 || h<16 || ui.job==null && !ui.IsGrown && !ui.approvalOpen)return null;
+            double dpi=VisualTreeHelper.GetDpi(ui).PixelsPerDip;
+            double sc=Math.Max(1.0,Math.Min(2.0,dpi));
+            int pw=Math.Max(1,(int)Math.Ceiling(w*sc));
+            int ph=Math.Max(1,(int)Math.Ceiling(h*sc));
+            var dv=new DrawingVisual();
+            using(var dc=dv.RenderOpen()){
+                ui.RenderCard(dc,w,h);
+                if(ui.approvalOpen && !ui.morphing && approvalHost!=null &&
+                    approvalHost.Visibility==Visibility.Visible &&
+                    approvalHost.ActualWidth>1 && approvalHost.ActualHeight>1){
+                    var vb=new VisualBrush(approvalHost){
+                        Stretch=Stretch.None,AlignmentX=AlignmentX.Left,AlignmentY=AlignmentY.Top
+                    };
+                    dc.DrawRectangle(vb,null,new Rect(16,Capsule.ApprovalHeader+10,
+                        approvalHost.ActualWidth,approvalHost.ActualHeight));
+                }
+            }
+            var rtb=new System.Windows.Media.Imaging.RenderTargetBitmap(pw,ph,96*sc,96*sc,PixelFormats.Pbgra32);
+            rtb.Render(dv);
+            rtb.Freeze();
+            return rtb;
+        }catch{return null;}
+    }
+    void StopMorph(bool applyFinal){
+        if(morphHooked){
+            CompositionTarget.Rendering-=OnMorphFrame;
+            morphHooked=false;
+        }
+        bool wasMorphing=ui.morphing;
+        ui.morphing=false;
+        ui.morphGhost=null;
+        ui.morphGhostAlpha=0;
+        ui.morphTargetAlpha=1;
+        ui.morphSlideY=0;
+        if(approvalHost!=null){
+            approvalHost.Opacity=1;
+            approvalHost.RenderTransform=null;
+            SyncApprovalMargin(ui.CardWidth,ui.CardHeight);
+        }
+        if(applyFinal && options!=null){
+            double cw=ui.CardWidth,ch=ui.CardHeight;
+            lastStaticW=cw;lastStaticH=ch;lastStaticR=ui.TargetRadius;
+            if(!ui.canvasMode){
+                ui.Width=cw;ui.Height=ch;
+                root.Width=cw;root.Height=ch;
+                if(wasMorphing && IsVisible && lastDisplay.work.Width>0)Position(lastDisplay);
+            }
+            ui.InvalidateVisual();
+        }
+    }
+    void StartMorph(Desktop.Display display,double fromW,double fromH,double fromR,ImageSource ghost){
+        double toW=ui.CardWidth,toH=ui.CardHeight,toR=ui.TargetRadius;
+        if(Math.Abs(fromW-toW)<1 && Math.Abs(fromH-toH)<1){
+            StopMorph(true);
+            return;
+        }
+        bool expanding=(toW*toH)>=(fromW*fromH);
+        morphStartW=fromW;morphStartH=fromH;morphStartR=fromR;
+        ui.morphTargetW=toW;ui.morphTargetH=toH;morphTargetR=toR;
+        ui.morphCurW=fromW;ui.morphCurH=fromH;ui.morphCurR=fromR;
+        ui.morphExpanding=expanding;
+        ui.morphBottom=bottom;
+        ui.morphAlign=position;
+        ui.morphGhost=ghost;
+        ui.morphGhostW=fromW;ui.morphGhostH=fromH;
+        ui.morphGhostAlpha=ghost!=null?1:0;
+        ui.morphTargetAlpha=ghost!=null?0:0.25;
+        ui.morphSlideY=expanding?(bottom?-6:6):0;
+        ui.morphing=true;
+        morphStart=Now;
+        morphDuration=expanding?0.26:0.21;
+        lastDisplay=display;
+        if(!ui.canvasMode){
+            morphEnvW=Math.Max(fromW,toW);
+            morphEnvH=Math.Max(fromH,toH);
+            ui.Width=morphEnvW;ui.Height=morphEnvH;
+            root.Width=morphEnvW;root.Height=morphEnvH;
+            PositionSize(display,morphEnvW,morphEnvH);
+        }
+        if(approvalHost!=null && approvalHost.Visibility==Visibility.Visible){
+            SyncApprovalMargin(toW,toH);
+            approvalHost.Opacity=0;
+            approvalHost.RenderTransform=new TranslateTransform(0,bottom?-5:5);
+        }
+        if(!morphHooked){
+            CompositionTarget.Rendering+=OnMorphFrame;
+            morphHooked=true;
+        }
+        ui.InvalidateVisual();
+    }
+    internal void ApplyMorphProgress(double u){
+        if(u<0)u=0;if(u>1)u=1;
+        double ev=ui.morphExpanding?EaseExpand(u):EaseCollapse(u);
+        ui.morphCurW=morphStartW+(ui.morphTargetW-morphStartW)*ev;
+        ui.morphCurH=morphStartH+(ui.morphTargetH-morphStartH)*ev;
+        ui.morphCurR=morphStartR+(morphTargetR-morphStartR)*ev;
+        bool hasGhost=ui.morphGhost!=null;
+        double minTarget=hasGhost?0:0.25;
+        if(ui.morphExpanding){
+            ui.morphGhostAlpha=hasGhost?Math.Max(0,1.0-u/0.24):0;
+            ui.morphTargetAlpha=Math.Max(minTarget,SmoothStep(0.08,0.48,u));
+            ui.morphSlideY=(bottom?-6:6)*(1.0-ev);
+        }else{
+            ui.morphGhostAlpha=hasGhost?Math.Max(0,1.0-u/0.34):0;
+            ui.morphTargetAlpha=Math.Max(minTarget,SmoothStep(0.24,0.68,u));
+            ui.morphSlideY=0;
+        }
+        if(approvalHost!=null && approvalHost.Visibility==Visibility.Visible){
+            approvalHost.Opacity=ui.morphExpanding?SmoothStep(0.20,0.60,u):ui.morphTargetAlpha;
+            var tt=approvalHost.RenderTransform as TranslateTransform;
+            if(tt!=null)tt.Y=ui.morphSlideY;
+        }
+    }
+    void OnMorphFrame(object sender,EventArgs e){
+        if(!ui.morphing || !IsVisible || options==null || !ui.Animate){
+            StopMorph(true);
+            return;
+        }
+        double u=(Now-morphStart)/morphDuration;
+        if(u>=1.0){
+            StopMorph(true);
+            return;
+        }
+        ApplyMorphProgress(u);
+        ui.InvalidateVisual();
     }
     void Position(Desktop.Display display){
         var r=Desktop.Layout(display,ui.CardWidth,ui.CardHeight,options.Scale,position,bottom,ui.notch,ui.MinimalBar);
@@ -1158,7 +1406,7 @@ partial class Pulse : Window {
                 var row=String.IsNullOrEmpty(n.sessionId)?null:bridge.Find(new Job{hostId="local",sessionId=n.sessionId});
                 if(row==null || row.at!=n.at || row.outcome!="end_turn")kind="ended";
             }
-            string body=n.body;
+            string body=Capsule.LocalizeOutcome(n.body,kind);
             if(String.IsNullOrEmpty(title) && !String.IsNullOrEmpty(n.sessionId)){
                 var match=state.jobs.Concat(state.gone).FirstOrDefault(j=>j.hostId=="local" && j.sessionId==n.sessionId);
                 title=match!=null?ui.Heading(match):(kind=="error"?"会话出错":kind=="done"?"本轮已完成":"本轮结束");
@@ -1198,7 +1446,7 @@ partial class Pulse : Window {
                 if(approvalOpen && PendingApprovalCount()==0)CloseApproval(false);
                 else if((ui.expanded || hover) && !approvalOpen)CollapseToCompact(t,false);
             }
-            StepHover(t,Forms.Cursor.Position,clock.ElapsedMilliseconds,Desktop.Actual(hwnd),lDown || rDown,outsideClick,menu.Visible);
+            StepHover(t,Forms.Cursor.Position,clock.ElapsedMilliseconds,ActiveHoverRect(lastDisplay.work.Width>0?lastDisplay:Desktop.Target(options.Monitor)),lDown || rDown,outsideClick,menu.Visible);
         }else{
             lastLeftDown=lastRightDown=lastEscDown=false;
         }
@@ -1206,8 +1454,27 @@ partial class Pulse : Window {
         bool wasExpanded=ui.expanded;
         bool wasGrown=ui.IsGrown;
         bool wasApproval=ui.approvalOpen;
+        bool wasMinimal=ui.MinimalBar;
+        bool wasVisible=IsVisible;
+        double prevW=ui.morphing?ui.morphCurW:(lastStaticW>0?lastStaticW:ui.CardWidth);
+        double prevH=ui.morphing?ui.morphCurH:(lastStaticH>0?lastStaticH:ui.CardHeight);
+        double prevR=ui.morphing?ui.morphCurR:(lastStaticR>0?lastStaticR:ui.TargetRadius);
+        ImageSource ghost=null;
         var display=Desktop.Target(options.Monitor);
+        lastDisplay=display;
+        // Only snapshot the outgoing visual when a size/mode transition is about to fire (zero steady-state cost!).
+        bool willAnimate=wasVisible && ui.Animate && !wasMinimal;
+        bool wantToast=activeToast!=null && (ui.appearance.Mode==PulseMode.Minimal ||
+            activeToast.Kind=="done" || activeToast.Kind=="ended");
+        bool expectExpanded=approvalOpen || (explicitPinned && !approvalOpen && t>=dodgeUntil) ||
+            (t<demoUntil && t>=dodgeUntil) || (t<listUntil && CanExpand && t>=dodgeUntil) ||
+            (!wantToast && hover && t>=dodgeUntil) || (state.Waiting>0 && t<state.expandUntil && t>=dodgeUntil);
+        bool expectGrown=!expectExpanded && !approvalOpen && activeToast!=null &&
+            (hover || (ui.appearance.Mode!=PulseMode.Minimal && activeToast.Kind!="done" && activeToast.Kind!="ended"));
+        bool likelyModeChange=expectExpanded!=wasExpanded || expectGrown!=wasGrown || approvalOpen!=wasApproval;
+        if(willAnimate && likelyModeChange)ghost=CaptureGhost(prevW,prevH);
         if(display.work.Width<=0 || !Present(t,display.fullscreen)){
+            StopMorph(false);
             // A card first seen while hidden must still surface once the monitor is available.
             if(bridge!=null && bridge.PendingCount>0)autoShownTokens.Clear();
             if(approvalOpen)CloseApproval(false);
@@ -1217,38 +1484,79 @@ partial class Pulse : Window {
             ReleaseAllCapture();
             SetInteractiveFocus(false);
             SetMousePassThrough(true);
-            ui.job=ui.recent=null;ui.others=Empty;ui.expanded=false;ui.selectedIndex=-1;ui.activeToast=null;
+            ui.job=ui.recent=ui.toastJob=null;ui.others=Empty;ui.expanded=false;ui.dwellActive=false;ui.selectedIndex=-1;ui.activeToast=null;ui.UpdateHoverRow(null);
+            warmZone=false;
             timer.Interval=TimeSpan.FromMilliseconds(300);
             return;
         }
-        timer.Interval=TimeSpan.FromMilliseconds(ui.expanded?25:50);
+        double units=display.dpi/96.0;
+        var cur=Forms.Cursor.Position;
+        double edgeDist=bottom?Math.Abs(display.work.Bottom-cur.Y):Math.Abs(cur.Y-display.work.Top);
+        bool inMonitorX=cur.X>=display.work.Left && cur.X<=display.work.Right;
+        double enterPx=160*units, exitPx=200*units;
+        warmZone=inMonitorX && (warmZone?edgeDist<=exitPx:edgeDist<=enterPx);
+        var sig=ui.Signal;
+        bool movingSignal=ui.Animate && (sig==PulseSignal.Working || sig==PulseSignal.Thinking || sig==PulseSignal.Reply || sig==PulseSignal.Waiting);
+        if(ui.expanded || ui.IsGrown || ui.approvalOpen || dwellSince>=0 || pointerInside || ui.activeToast!=null){
+            timer.Interval=TimeSpan.FromMilliseconds(movingSignal || ui.IsGrown || ui.activeToast!=null || dwellSince>=0?33:120);
+        }else if(warmZone || movingSignal){
+            timer.Interval=TimeSpan.FromMilliseconds(33);
+        }else{
+            timer.Interval=TimeSpan.FromMilliseconds(180);
+        }
         if(bridge!=null){
             bridge.Configure(true,titlesItem.Checked,(ui.expanded || ui.approvalOpen) && !ui.demo,options.Preview);
             bridge.VisibleRows(ui);
         }
-        bool modeChanged=!IsVisible || ui.expanded!=wasExpanded || ui.IsGrown!=wasGrown || ui.approvalOpen!=wasApproval;
-        Position(display);
-        if(!IsVisible){
-            // WPF can re-apply its initial bounds on Show. Reveal only after native placement.
+        bool modeChanged=!wasVisible || ui.expanded!=wasExpanded || ui.IsGrown!=wasGrown || ui.approvalOpen!=wasApproval;
+        if(ui.canvasMode){
+            EnsureCanvasPlaced(display);
+            SyncApprovalMargin(ui.CardWidth,ui.CardHeight);
+        }
+        if(!wasVisible){
+            StopMorph(false);
+            if(!ui.canvasMode)Position(display);
             double opacity=Opacity;
             Opacity=0;
             Show();
-            Position(display);
+            if(ui.canvasMode)EnsureCanvasPlaced(display);
+            else Position(display);
             Opacity=opacity;
+            lastStaticW=ui.CardWidth;lastStaticH=ui.CardHeight;lastStaticR=ui.TargetRadius;
+            return;
         }
-        if((!ui.Animate || ui.MinimalBar) && scale.HasAnimatedProperties){
+        if(scale.HasAnimatedProperties){
             scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);
             scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);
             shift.BeginAnimation(TranslateTransform.YProperty,null);
         }
-        if(modeChanged && ui.Animate && !ui.MinimalBar){
-            root.RenderTransformOrigin=new Point(.5,bottom?1:0);
-            var ease=new CubicEase{EasingMode=EasingMode.EaseOut};
-            var dur=TimeSpan.FromMilliseconds(260);
-            scale.BeginAnimation(ScaleTransform.ScaleXProperty,new DoubleAnimation(.97,1,dur){EasingFunction=ease});
-            scale.BeginAnimation(ScaleTransform.ScaleYProperty,new DoubleAnimation(.95,1,dur){EasingFunction=ease});
-            shift.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(bottom?3:-3,0,dur){EasingFunction=ease});
+        if(!ui.Animate || ui.MinimalBar){
+            StopMorph(false);
+            if(!ui.canvasMode){
+                ui.Width=ui.CardWidth;ui.Height=ui.CardHeight;
+                root.Width=ui.CardWidth;root.Height=ui.CardHeight;
+                Position(display);
+            }
+            lastStaticW=ui.CardWidth;lastStaticH=ui.CardHeight;lastStaticR=ui.TargetRadius;
+            return;
         }
+        if(modeChanged || (Math.Abs(lastStaticW-ui.CardWidth)>=1 || Math.Abs(lastStaticH-ui.CardHeight)>=1) && !ui.morphing){
+            if(wasMinimal){
+                // Expanding out of the 2px minimal band: start cleanly from compact pill width.
+                prevW=Capsule.CompactWidth;prevH=16;prevR=10;ghost=null;
+            }
+            StartMorph(display,prevW,prevH,prevR,ghost);
+            return;
+        }
+        if(ui.morphing){
+            // Target size changed mid-flight (e.g. live snapshot row added/removed): retarget smoothly.
+            if(Math.Abs(ui.morphTargetW-ui.CardWidth)>=1 || Math.Abs(ui.morphTargetH-ui.CardHeight)>=1){
+                StartMorph(display,ui.morphCurW,ui.morphCurH,ui.morphCurR,null);
+            }
+            return;
+        }
+        if(!ui.canvasMode)Position(display);
+        lastStaticW=ui.CardWidth;lastStaticH=ui.CardHeight;lastStaticR=ui.TargetRadius;
     }
     [STAThread] public static int Main(string[] args){
         Desktop.Initialize();

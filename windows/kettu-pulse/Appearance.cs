@@ -147,7 +147,7 @@ partial class Capsule {
         }
         double age=(tick-signalStart)*appearance.Speed/100.0;
         if(MinimalBar){DrawMinimal(dc,w,h,signal,age);return;}
-        double x=Math.Ceiling(w*.06), y=h-2.5;
+        double x=Math.Ceiling(w*.10), y=h-2.5;
         double length=w-2*x, thickness=2.5;
         double? ratio=PlanFraction;
         double span=length*(ratio??1);

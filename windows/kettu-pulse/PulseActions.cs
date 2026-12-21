@@ -597,8 +597,8 @@ partial class Pulse {
             body.Children.Add(FieldKicker("路径"));
             var pathsBlock=DetailText(String.Join("\n",card.paths),11.5,"C7C7CC",false,true);
             body.Children.Add(new Border{
-                Background=BrushOf("0A0A0C"),
-                BorderBrush=BrushOf("10FFFFFF"),
+                Background=BrushOf("060709"),
+                BorderBrush=BrushOf("12FFFFFF"),
                 BorderThickness=new Thickness(0.8),
                 CornerRadius=new CornerRadius(10),
                 Padding=new Thickness(10,6,6,6),
@@ -615,8 +615,8 @@ partial class Pulse {
         body.Children.Add(FieldKicker("完整命令"));
         var cmdBlock=DetailText(card.command,12,"EAEAF0",false,true);
         body.Children.Add(new Border{
-            Background=BrushOf("0A0A0C"),
-            BorderBrush=BrushOf("10FFFFFF"),
+            Background=BrushOf("060709"),
+            BorderBrush=BrushOf("12FFFFFF"),
             BorderThickness=new Thickness(0.8),
             CornerRadius=new CornerRadius(10),
             Padding=new Thickness(10,8,6,8),
@@ -625,9 +625,6 @@ partial class Pulse {
         });
 
         var actions=new DockPanel{Margin=new Thickness(0,11,0,0),LastChildFill=false,Focusable=false};
-        var openLink=MakeQuietLink("返回 Kettu ↗",delegate{CloseApproval(false);OpenApp();});
-        DockPanel.SetDock(openLink,Dock.Left);
-        actions.Children.Add(openLink);
         var allowBtn=MakeDecisionButton(link,card,"允许一次","allow_once",true);
         allowBtn.Margin=new Thickness(7,0,0,0);
         DockPanel.SetDock(allowBtn,Dock.Right);
@@ -638,8 +635,8 @@ partial class Pulse {
         body.Children.Add(actions);
 
         outer.Children.Add(new Border{
-            Background=BrushOf("121215"),
-            BorderBrush=BrushOf("14FFFFFF"),
+            Background=BrushOf("101115"),
+            BorderBrush=BrushOf("18FFFFFF"),
             BorderThickness=new Thickness(0.8),
             CornerRadius=new CornerRadius(14),
             Padding=new Thickness(14,13,14,12),
@@ -666,7 +663,7 @@ partial class Pulse {
         row.Children.Add(back);row.Children.Add(open);
         stack.Children.Add(row);
         return new Border{
-            Background=BrushOf("121215"),BorderBrush=BrushOf("14FFFFFF"),BorderThickness=new Thickness(0.8),
+            Background=BrushOf("101115"),BorderBrush=BrushOf("18FFFFFF"),BorderThickness=new Thickness(0.8),
             CornerRadius=new CornerRadius(14),Padding=new Thickness(14,12,14,12),Focusable=false,Child=stack
         };
     }
@@ -695,7 +692,7 @@ partial class Pulse {
         }
         row.Children.Add(textCol);
         return new Border{
-            Background=BrushOf("121215"),BorderBrush=BrushOf("12FFFFFF"),BorderThickness=new Thickness(0.8),
+            Background=BrushOf("101115"),BorderBrush=BrushOf("16FFFFFF"),BorderThickness=new Thickness(0.8),
             CornerRadius=new CornerRadius(12),Padding=new Thickness(13,10,10,10),Focusable=false,Child=row
         };
     }

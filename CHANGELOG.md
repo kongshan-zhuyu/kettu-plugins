@@ -1,5 +1,30 @@
 # Kettu Pulse 更新日志
 
+## 1.4.0
+
+### GitHub Release 正文
+
+Kettu Pulse 1.4.0 全面打磨 Windows 胶囊的视觉层次、状态动效和悬停过渡手感，并换上全新的市场图标。
+
+- **悬停过渡无闪烁**　桌面端改用固定透明画布（`432×492` 逻辑尺寸，按工作区裁剪，透明区天然鼠标穿透），悬停展开、移开收起与通知切换不再调整窗口尺寸，消除分层窗口闪烁。同时改用离屏直接绘制快照并重叠交叉淡入淡出，避免重影偏移与收起空窗帧。
+- **统一状态信号与品牌图标**　新增 15 家主流 AI 供应商矢量图标与未知品牌首字母兜底（收起态最多叠放 3 枚）。所有运行态统一采用暖橙色 8 相位 `3×3` 点阵动画区分思考、阅读、搜索、编辑、抓取、压缩、回复与执行，等待/完成/出错/空闲改用对应语义图标；单会话收起态显示绿色进度环与计划比例。
+- **卡片布局更清爽**　采用纯黑底色、统一 `16px` 边距和固定 `408px` 展开宽度，对齐单/多会话标题与副信息；展开通知改为双段式并本地化结束原因；移除顶栏图钉（改为托盘菜单「固定展开」），去除单等待卡片和审批卡片上的重复 `↗` 入口，流光光带左右内缩至 `10%`。
+- **新图标与市场中文简介**　更新 Kettu Marketplace 512×512 插件图标，并补充 `zh-CN` 简介文案。
+
+**升级说明**　本版未新增权限（沿用 `1.3.0` 的四项脚本权限与本机认证协议）。社区用户请先在 Kettu 处理完未决请求，退出托盘程序并备份旧版，确认市场和 Windows x64 程序同为 `1.4.0` 后再一起升级；市场审核期间请保留原 `1.3.0` 配套版本。
+
+下载 [KettuPulse.exe](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.4.0/KettuPulse.exe) 或 [便携 ZIP](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.4.0/KettuPulse-1.4.0-windows-x64.zip)，请先用 [SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.4.0/SHA256SUMS.txt) 校验。详见[安装与回退指南](https://github.com/kongshan-zhuyu/kettu-plugins/blob/kettu-pulse-v1.4.0/plugins/kettu-pulse/README.md)。
+
+首次安装社区版时，请在托盘「绑定社区来源」中核对以下条目和发布者。
+
+```text
+kettu:seipiiwuhs @kongshan-zhuyu/kettu-pulse
+```
+
+### 社区短说明
+
+1.4.0 全面升级 Windows 胶囊视觉与交互：全新插件图标、15 家品牌矢量图标、暖橙 8 相位运行点阵、收起态绿色进度环、对齐的 408px 展开卡片，以及固定透明画布无闪烁悬停过渡。无新增权限；图钉移至托盘「固定展开」。请确认插件与 Windows 程序同为 1.4.0 后再升级。
+
 ## 1.3.0
 
 ### GitHub Release 正文
