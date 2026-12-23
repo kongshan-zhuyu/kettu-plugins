@@ -1,23 +1,17 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 partial class Pulse {
     internal const long ApprovalArmMs=300;
-    internal PulseBridge bridge;
-    internal AutoIdentity autoIdentity;
-    internal bool legacyBroken, isUnpairedState;
-    Forms.ToolStripMenuItem review, bridgeStatusItem, copyUrlItem;
-    internal string pairedId;
+    readonly NativeStdio transport;
+    readonly Forms.ToolStripMenuItem review;
+    ApprovalCard displayedCard;
     internal Border approvalHost;
     internal bool approvalOpen, approvalExpired, approvalHadCards;
     internal long approvalArmedAt;
@@ -25,13 +19,9 @@ partial class Pulse {
     readonly HashSet<string> autoShownTokens=new HashSet<string>(StringComparer.Ordinal);
     readonly List<TextBlock> liveDetailTexts=new List<TextBlock>();
     readonly Dictionary<string,TextBlock> countdownLabels=new Dictionary<string,TextBlock>(StringComparer.Ordinal);
-    PulseBridge pressedLink;
     Border pressedButton;
     string pressedToken, pressedId, pressedDecision;
 
-    internal string AuthDataDir {
-        get { return Path.GetDirectoryName(titlePreference); }
-    }
     static SolidColorBrush BrushOf(string hex){
         return Capsule.Ink(hex);
     }
@@ -69,173 +59,23 @@ partial class Pulse {
             "</Track></Grid></ControlTemplate></Setter.Value></Setter></Style>";
         return (Style)System.Windows.Markup.XamlReader.Parse(xaml);
     }
-    internal string ConnectionStatus(){
-        if(legacyBroken)return "旧配对损坏，请重新配对";
-        if(isUnpairedState)return "已解除配对";
-        if(bridge==null){
-            if(options!=null && !options.LocalEndpoint)return "待填入本机地址";
-            return "仅快照";
-        }
-        return bridge.Status;
+    internal ApprovalCard[] CurrentPendingCards(){
+        return ui.demo?new ApprovalCard[0]:state.Pending(NativeStdio.NowMs);
     }
-    internal int PendingApprovalCount(){
-        return ui.demo || bridge==null || !titlesItem.Checked ? 0 : bridge.PendingCount;
-    }
-    internal PulseBridge.Card[] CurrentPendingCards(){
-        return ui.demo || bridge==null || !titlesItem.Checked ? new PulseBridge.Card[0] : bridge.Pending;
-    }
-    internal string CurrentAutoEndpointUrl(){
-        if(options==null)return null;
-        if(AutoIdentity.HasLegacy(AuthDataDir,options.Id))return PulseBridge.Origin;
-        if(autoIdentity!=null)return autoIdentity.EndpointUrl;
-        try{
-            var id=AutoIdentity.LoadOrCreate(AuthDataDir,options.Id,false);
-            return id==null?null:id.EndpointUrl;
-        }catch{return null;}
-    }
-    void CopyEndpointUrl(){
-        CopyConnectionAddress(false);
-    }
-    bool CopyConnectionAddress(bool fromGuide){
-        if(options==null)return false;
-        string id=options.Id;
-        if(AutoIdentity.IsUnpaired(AuthDataDir,id)){
-            if(!ConfirmSource("当前来源已解除配对。是否重新启用后台自动认证并生成新本机连接地址？"))return false;
-            if(options==null || options.Id!=id)return false;
-            try{AutoIdentity.ClearUnpaired(AuthDataDir,id);isUnpairedState=false;}
-            catch{Forms.MessageBox.Show("无法恢复自动认证状态，请检查目录权限。","Kettu Pulse");return false;}
-        }
-        try{
-            bool legacy=AutoIdentity.HasLegacy(AuthDataDir,id);
-            string url=legacy?PulseBridge.Origin:AutoIdentity.LoadOrCreate(AuthDataDir,id,true).EndpointUrl;
-            Clipboard.SetText(url);
-            if(!fromGuide)Forms.MessageBox.Show(legacy?
-                "已复制旧版连接地址。请保留原配对密钥。":
-                "已复制本机连接地址。请在 Kettu 市场 → 已安装 → Kettu Pulse → 设置中粘贴到「本机连接地址」并保存。新用户无需填写密钥。",
-                "Kettu Pulse");
-            return true;
-        }catch{
-            Forms.MessageBox.Show("未能复制地址。请检查用户目录权限及剪贴板后重试。","Kettu Pulse");
-            return false;
-        }
-    }
-    void Pair(){
-        if(options==null)return;
-        string id=options.Id;
-        if(!ConfirmSource("仅为当前插件来源生成旧版手动配对密钥？旧配对将失效；日常推荐使用后台自动认证（仅填本机连接地址）。"))return;
-        try{
-            AutoIdentity.ClearUnpaired(AuthDataDir,id);
-            string secret=PulseBridge.RandomHex(32);
-            string path=AutoIdentity.LegacyKeyPath(AuthDataDir,id);
-            Directory.CreateDirectory(AuthDataDir);
-            File.WriteAllBytes(path,ProtectedData.Protect(Encoding.ASCII.GetBytes(secret),Encoding.UTF8.GetBytes(id),DataProtectionScope.CurrentUser));
-            legacyBroken=false;isUnpairedState=false;
-            Disconnect();
-            using(var form=new Forms.Form()){
-                form.Text="Windows Pulse · 旧版手动配对密钥（仅在本机插件设置填写，切勿分享）";
-                form.Width=620;form.Height=170;form.StartPosition=Forms.FormStartPosition.CenterScreen;
-                form.Controls.Add(new Forms.TextBox{ReadOnly=true,Left=12,Top=12,Width=570,Text=PulseBridge.Origin});
-                form.Controls.Add(new Forms.TextBox{ReadOnly=true,Left=12,Top=48,Width=570,Text=secret});
-                form.Controls.Add(new Forms.Label{Left=12,Top=86,Width=570,Text="上方是本机地址，下方是一次显示的旧版配对密钥。复制后请清理剪贴板。"});
-                form.ShowDialog();
-            }
-            SyncPlugin(Now);
-        }catch(Exception){Forms.MessageBox.Show("生成密钥失败，请检查当前用户的数据保护和目录权限。");}
-    }
-    void Unpair(){
-        if(options==null || !ConfirmSource("移除当前来源的本机配对（含自动认证与旧版密钥）？解绑后不会自动恢复，请同时清空插件设置中的地址与密钥。"))return;
-        try{
-            AutoIdentity.MarkUnpaired(AuthDataDir,options.Id);
-            isUnpairedState=true;legacyBroken=false;autoIdentity=null;
-            Disconnect();
-        }catch(Exception){Forms.MessageBox.Show("未能移除本机配对。");}
-    }
-    void Disconnect(){
-        if(bridge!=null){bridge.Stop();tray.Text="Kettu Pulse";}
-        ui.bridge=bridge=null;pairedId=null;
-        if(approvalOpen && approvalHadCards)ExpireApproval();
-        else if(approvalOpen)SyncApprovalPanel();
-    }
-    internal void UpdateBridge(bool testMode=false,int testPort=PulseBridge.DefaultPort){
-        if(options==null || !alive){
-            Disconnect();return;
-        }
-        string dir=AuthDataDir;
-        string id=options.Id;
-        if(AutoIdentity.IsUnpaired(dir,id)){
-            isUnpairedState=true;legacyBroken=false;autoIdentity=null;
-            Disconnect();return;
-        }
-        isUnpairedState=false;
-        bool hasLegacy=AutoIdentity.HasLegacy(dir,id);
-        if(hasLegacy){
-            // Strict legacy manual priority: never silently downgrade to auto-auth.
-            if(!options.BareLocalEndpoint){
-                if(bridge!=null)Disconnect();
-                return;
-            }
-            if(pairedId!=id || bridge==null || bridge.IsAutoMode){
-                Disconnect();pairedId=id;autoIdentity=null;legacyBroken=false;
-                try{
-                    var bytes=File.ReadAllBytes(AutoIdentity.LegacyKeyPath(dir,id));
-                    var key=ProtectedData.Unprotect(bytes,Encoding.UTF8.GetBytes(id),DataProtectionScope.CurrentUser);
-                    if(key.Length!=64)throw new InvalidDataException("bad legacy key");
-                    Func<int,bool> peer=testMode?(Func<int,bool>)null:(p=>LoopbackPeer.IsKettuProcess(p,testPort,session));
-                    bridge=new PulseBridge(Encoding.ASCII.GetString(key),testPort,peer);
-                    bridge.Start();
-                }catch{
-                    legacyBroken=true;
-                    if(bridge!=null)bridge.Stop();
-                    bridge=null;
-                }
-            }
-        }else{
-            legacyBroken=false;
-            // Snapshot-only users do not need a local identity. Create one only on explicit copy.
-            if(options.EndpointFingerprint==null){
-                if(bridge!=null)Disconnect();
-                autoIdentity=null;
-                return;
-            }
-            try{
-                if(autoIdentity==null || pairedId!=id)
-                    autoIdentity=AutoIdentity.LoadOrCreate(dir,id,false);
-            }catch{
-                autoIdentity=null;Disconnect();return;
-            }
-            if(autoIdentity==null || options.EndpointFingerprint!=autoIdentity.Fingerprint){
-                if(bridge!=null)Disconnect();
-                pairedId=id;
-                return;
-            }
-            if(pairedId!=id || bridge==null || !bridge.IsAutoMode){
-                Disconnect();pairedId=id;
-                try{
-                    Func<int,bool> peer=testMode?(Func<int,bool>)null:(p=>LoopbackPeer.IsKettuProcess(p,testPort,session));
-                    bridge=new PulseBridge(autoIdentity,testPort,peer);
-                    bridge.Start();
-                }catch{
-                    if(bridge!=null)bridge.Stop();
-                    bridge=null;
-                }
-            }
-            if(bridge!=null)bridge.SetAutoPeer(options.EndpointFingerprint,options.ClientFingerprint);
-        }
-        ui.bridge=bridge;
-        if(bridge!=null)bridge.Configure(true,titlesItem.Checked,IsVisible && (ui.expanded || ui.approvalOpen) && !ui.demo,options.Preview);
-    }
+    internal int PendingApprovalCount(){return CurrentPendingCards().Length;}
     void CancelPressed(){
         if(pressedButton!=null && pressedButton.IsMouseCaptured)pressedButton.ReleaseMouseCapture();
-        pressedLink=null;pressedButton=null;pressedToken=pressedId=pressedDecision=null;
+        pressedButton=null;pressedToken=pressedId=pressedDecision=null;
     }
     internal void ClearApprovalDetails(){
         CancelPressed();
+        displayedCard=null;
         foreach(var tb in liveDetailTexts){tb.Inlines.Clear();tb.Text="";}
         liveDetailTexts.Clear();
         countdownLabels.Clear();
         if(approvalHost!=null)approvalHost.Child=null;
     }
-    internal void OpenApproval(bool fromAutoRequest=false){
+    internal void OpenApproval(){
         if(options==null || ui.demo)return;
         demoUntil=0;
         dodgeUntil=0;
@@ -248,7 +88,6 @@ partial class Pulse {
         approvalExpired=false;
         var cards=CurrentPendingCards();
         approvalHadCards=cards.Length>0;
-        approvalArmedAt=PulseBridge.UtcNowMs;
         approvalSignature=null;
         openerMode=OpenerMode.Request;
         SyncApprovalPanel();
@@ -280,60 +119,38 @@ partial class Pulse {
     }
     internal void ToggleApproval(){
         if(approvalOpen)CloseApproval(true);
-        else OpenApproval(false);
+        else OpenApproval();
     }
     void OpenApprovalFromMenu(){
         if(options==null)return;
         demoUntil=0;
-        OpenApproval(false);
-    }
-    internal void ExpireApproval(){
-        CancelPressed();
-        ClearApprovalDetails();
-        approvalExpired=true;
-        approvalSignature=null;
-        if(approvalOpen)SyncApprovalPanel();
-        if(tray.Visible)Refresh();
+        OpenApproval();
     }
     internal void CheckAutoOpenApprovals(){
-        if(options==null || bridge==null || !titlesItem.Checked)return;
-        var cards=bridge.Pending;
-        if(cards.Length==0){
-            autoShownTokens.Clear();
-            return;
-        }
-        bool hasFresh=cards.Any(c=>!autoShownTokens.Contains(c.token));
-        foreach(var c in cards)autoShownTokens.Add(c.token);
-        if(hasFresh && !approvalOpen){ui.demo=false;OpenApproval(true);}
+        if(options==null)return;
+        var cards=state.Pending(NativeStdio.NowMs);
+        autoShownTokens.IntersectWith(cards.Select(c=>c.token));
+        bool fresh=false;
+        foreach(var card in cards)fresh|=autoShownTokens.Add(card.token);
+        if(fresh && !approvalOpen){ui.demo=false;OpenApproval();}
     }
-    internal bool CompleteApproval(PulseBridge link,string token,string id,string decision,long nowMs){
-        if(!approvalOpen || ui.demo || !titlesItem.Checked || options==null || link==null || bridge!=link)return false;
-        if(nowMs-approvalArmedAt<ApprovalArmMs)return false;
-        var current=control.Read();
-        if(current==null || current.Id!=pairedId || !current.LocalEndpoint ||
-            (link.IsAutoMode ? current.EndpointFingerprint!=options.EndpointFingerprint ||
-             current.ClientFingerprint!=options.ClientFingerprint : !current.BareLocalEndpoint)){
-            ExpireApproval();
-            return false;
-        }
-        var live=link.FindCard(token);
-        if(live==null || live.id!=id || live.token!=token){
-            ExpireApproval();
-            return false;
-        }
-        var receipt=new PulseBridge.DecisionReceipt();
-        if(!link.Choose(token,decision,receipt)){
-            ExpireApproval();
-            return false;
-        }
-        // A decision is not an acknowledgement. Do not show a success or details frame.
-        // Another card may open only when the bridge can accept its independent decision.
+    bool Armed(ApprovalCard card,long elapsed){
+        return approvalOpen && !ui.demo && transport!=null && elapsed-approvalArmedAt>=ApprovalArmMs &&
+            card.Same(displayedCard) && card.Same(CurrentPendingCards().FirstOrDefault());
+    }
+    bool CompleteApproval(ApprovalCard card,string decision,long elapsed){
+        if(!Armed(card,elapsed) || !transport.Decide(card.id,card.token,decision))return false;
+        state.Sent(card);
         autoShownTokens.Clear();
-        state.AfterDecision(nowMs,receipt);
         hover=false;
         requireLeaveBeforeHover=true;
         CloseApproval(explicitPinned);
         return true;
+    }
+    internal void ApplyResult(ApprovalResult result){
+        if(!state.Acknowledge(result) || result.ok)return;
+        autoShownTokens.Remove(result.token);
+        if(tray.Visible)Refresh();
     }
     internal void SyncApprovalPanel(){
         if(approvalHost==null)return;
@@ -349,11 +166,12 @@ partial class Pulse {
             approvalHadCards=true;
             approvalExpired=false;
             var card=cards[0];
-            string sig="card:"+card.token+":"+cards.Length;
-            if(sig!=approvalSignature){
+            string sig="card:"+cards.Length+":"+ui.TitlesVisible;
+            if(sig!=approvalSignature || !card.Same(displayedCard)){
                 ClearApprovalDetails();
-                approvalArmedAt=PulseBridge.UtcNowMs;
-                approvalHost.Child=BuildSingleCardView(bridge,card,cards.Length);
+                displayedCard=card;
+                approvalHost.Child=BuildSingleCardView(card,cards.Length);
+                approvalArmedAt=clock.ElapsedMilliseconds;
                 approvalSignature=sig;
             }
             UpdateCountdowns(card);
@@ -368,13 +186,10 @@ partial class Pulse {
                 }
                 MeasureDrawerHeight(innerW,110,220);
             }else{
-                string status=ConnectionStatus();
-                bool live=bridge!=null && bridge.IsLive;
-                string sig="empty:"+status+":"+(titlesItem.Checked?"1":"0")+":"+(live?"1":"0");
-                if(sig!=approvalSignature){
+                if(approvalSignature!="empty"){
                     ClearApprovalDetails();
-                    approvalHost.Child=BuildEmptyView(live);
-                    approvalSignature=sig;
+                    approvalHost.Child=BuildEmptyView();
+                    approvalSignature="empty";
                 }
                 MeasureDrawerHeight(innerW,64,150);
             }
@@ -389,10 +204,10 @@ partial class Pulse {
         child.Measure(new Size(innerW,double.PositiveInfinity));
         ui.approvalDrawerHeight=Math.Max(minH,Math.Min(maxH,Math.Ceiling(child.DesiredSize.Height)+22));
     }
-    void UpdateCountdowns(PulseBridge.Card card){
+    void UpdateCountdowns(ApprovalCard card){
         TextBlock label;
         if(!countdownLabels.TryGetValue(card.token,out label))return;
-        long rem=Math.Max(0,(card.expires-PulseBridge.UtcNowMs+999)/1000);
+        long rem=Math.Max(0,(card.expiresAt-NativeStdio.NowMs+999)/1000);
         label.Text=String.Format("{0}:{1:D2}",rem/60,rem%60);
     }
     TextBlock DetailText(string text,double size,string color,bool medium,bool mono=false){
@@ -436,7 +251,7 @@ partial class Pulse {
         b.MouseEnter+=delegate{b.Background=BrushOf("16FFFFFF");((TextBlock)b.Child).Foreground=BrushOf("F2F2F7");};
         b.MouseLeave+=delegate{if(!down){b.Background=Brushes.Transparent;((TextBlock)b.Child).Foreground=BrushOf("8E8E93");}};
         b.MouseLeftButtonDown+=(s,e)=>{
-            if(e.ChangedButton!=MouseButton.Left || Mouse.LeftButton!=MouseButtonState.Pressed)return;
+            if(e.StylusDevice!=null || e.ChangedButton!=MouseButton.Left || Mouse.LeftButton!=MouseButtonState.Pressed)return;
             down=true;b.CaptureMouse();e.Handled=true;
         };
         b.LostMouseCapture+=delegate{down=false;b.Background=Brushes.Transparent;((TextBlock)b.Child).Foreground=BrushOf("8E8E93");};
@@ -470,7 +285,7 @@ partial class Pulse {
         b.MouseEnter+=delegate{b.Background=hoverBg;};
         b.MouseLeave+=delegate{if(!down)b.Background=normal;};
         b.MouseLeftButtonDown+=(s,e)=>{
-            if(e.ChangedButton!=MouseButton.Left || Mouse.LeftButton!=MouseButtonState.Pressed)return;
+            if(e.StylusDevice!=null || e.ChangedButton!=MouseButton.Left || Mouse.LeftButton!=MouseButtonState.Pressed)return;
             down=true;b.CaptureMouse();e.Handled=true;
         };
         b.LostMouseCapture+=delegate{down=false;b.Background=normal;};
@@ -484,7 +299,10 @@ partial class Pulse {
         };
         return b;
     }
-    Border MakeDecisionButton(PulseBridge link,PulseBridge.Card card,string label,string decision,bool primary){
+    bool MatchesPress(Border button,ApprovalCard card,string decision){
+        return pressedButton==button && pressedToken==card.token && pressedId==card.id && pressedDecision==decision;
+    }
+    Border MakeDecisionButton(ApprovalCard card,string label,string decision,bool primary){
         var normal=BrushOf(primary?"F5F5F7":"26262A");
         var hoverBg=BrushOf(primary?"FFFFFF":"323238");
         var pressBg=BrushOf(primary?"DCDCE2":"38EA8A7D");
@@ -496,7 +314,6 @@ partial class Pulse {
             Padding=new Thickness(13,6,13,6),
             Cursor=Cursors.Hand,
             Focusable=false,
-            Tag=decision+":"+card.token,
             Child=new TextBlock{
                 Text=label,FontSize=12.5,FontFamily=UiFonts.UiFamily,
                 FontWeight=primary?FontWeights.SemiBold:UiFonts.MediumWeight,
@@ -507,14 +324,11 @@ partial class Pulse {
         b.MouseLeave+=delegate{if(pressedButton!=b)b.Background=normal;};
         b.MouseLeftButtonDown+=(s,e)=>{
             e.Handled=true;
-            if(e.ChangedButton!=MouseButton.Left || Mouse.LeftButton!=MouseButtonState.Pressed)return;
-            if(!approvalOpen || ui.demo || !titlesItem.Checked || link==null || bridge!=link)return;
-            if(PulseBridge.UtcNowMs-approvalArmedAt<ApprovalArmMs)return;
-            var live=link.FindCard(card.token);
-            if(live==null || live.id!=card.id)return;
+            if(e.StylusDevice!=null || e.ChangedButton!=MouseButton.Left || Mouse.LeftButton!=MouseButtonState.Pressed)return;
+            if(!Armed(card,clock.ElapsedMilliseconds))return;
             CancelPressed();
             if(!b.CaptureMouse())return;
-            pressedLink=link;pressedButton=b;pressedToken=card.token;pressedId=card.id;pressedDecision=decision;
+            pressedButton=b;pressedToken=card.token;pressedId=card.id;pressedDecision=decision;
             b.Background=pressBg;
         };
         b.LostMouseCapture+=delegate{
@@ -522,13 +336,14 @@ partial class Pulse {
         };
         b.MouseLeftButtonUp+=(s,e)=>{
             e.Handled=true;
-            bool matched=pressedButton==b && pressedLink==link && pressedToken==card.token &&
-                pressedId==card.id && pressedDecision==decision && b.IsMouseCaptured && b.IsMouseOver && new Rect(b.RenderSize).Contains(e.GetPosition(b));
+            bool matched=e.StylusDevice==null && e.ChangedButton==MouseButton.Left && Mouse.LeftButton==MouseButtonState.Released &&
+                MatchesPress(b,card,decision) && b.IsMouseCaptured && b.IsMouseOver &&
+                new Rect(b.RenderSize).Contains(e.GetPosition(b));
             b.Background=b.IsMouseOver?hoverBg:normal;
             if(b.IsMouseCaptured)b.ReleaseMouseCapture();
             CancelPressed();
             if(!matched)return;
-            CompleteApproval(link,card.token,card.id,decision,PulseBridge.UtcNowMs);
+            CompleteApproval(card,decision,clock.ElapsedMilliseconds);
         };
         return b;
     }
@@ -550,7 +365,7 @@ partial class Pulse {
         };
         return sv;
     }
-    UIElement BuildSingleCardView(PulseBridge link,PulseBridge.Card card,int totalCount){
+    UIElement BuildSingleCardView(ApprovalCard card,int totalCount){
         var outer=new StackPanel{Orientation=Orientation.Vertical,Focusable=false};
         var prov=new DockPanel{Margin=new Thickness(2,0,2,8),LastChildFill=true,Focusable=false};
         string remainText=totalCount>1?String.Format("1 / {0} 条 · 余 {1} 条",totalCount,totalCount-1):"1 / 1 条";
@@ -561,7 +376,7 @@ partial class Pulse {
         DockPanel.SetDock(counter,Dock.Right);
         prov.Children.Add(counter);
         prov.Children.Add(new TextBlock{
-            Text="请核对来源和命令 · 不对应下方会话",FontSize=11.5,Foreground=BrushOf("686870"),
+            Text="请核对来源、路径和完整命令",FontSize=11.5,Foreground=BrushOf("686870"),
             FontFamily=UiFonts.UiFamily,TextTrimming=TextTrimming.CharacterEllipsis,Focusable=false
         });
         outer.Children.Add(prov);
@@ -575,7 +390,7 @@ partial class Pulse {
         countdownLabels[card.token]=ttl;
         DockPanel.SetDock(ttl,Dock.Right);
         top.Children.Add(ttl);
-        top.Children.Add(DetailText(card.title,13.5,"F2F2F7",true));
+        top.Children.Add(DetailText(ui.TitlesVisible?SessionTitles.Clean(card.title)??"命令审批":"命令审批",13.5,"F2F2F7",true));
         body.Children.Add(top);
 
         var meta=new TextBlock{
@@ -625,11 +440,11 @@ partial class Pulse {
         });
 
         var actions=new DockPanel{Margin=new Thickness(0,11,0,0),LastChildFill=false,Focusable=false};
-        var allowBtn=MakeDecisionButton(link,card,"允许一次","allow_once",true);
+        var allowBtn=MakeDecisionButton(card,"允许一次","allow_once",true);
         allowBtn.Margin=new Thickness(7,0,0,0);
         DockPanel.SetDock(allowBtn,Dock.Right);
         actions.Children.Add(allowBtn);
-        var denyBtn=MakeDecisionButton(link,card,"拒绝","deny",false);
+        var denyBtn=MakeDecisionButton(card,"拒绝","deny",false);
         DockPanel.SetDock(denyBtn,Dock.Right);
         actions.Children.Add(denyBtn);
         body.Children.Add(actions);
@@ -667,12 +482,7 @@ partial class Pulse {
             CornerRadius=new CornerRadius(14),Padding=new Thickness(14,12,14,12),Focusable=false,Child=stack
         };
     }
-    UIElement BuildEmptyView(bool live){
-        string note=isUnpairedState?"已解除配对，可在托盘重新启用。":
-            legacyBroken?"旧配对异常，请在托盘重新配对。":
-            bridge==null?"请在托盘复制本机地址完成连接。":
-            !titlesItem.Checked?"请在托盘开启「展开时显示本机会话标题」。":
-            !live?"等待 Kettu 插件连接。":null;
+    UIElement BuildEmptyView(){
         var row=new DockPanel{LastChildFill=true,Focusable=false};
         var back=MakeQuietLink("返回",delegate{CloseApproval(true);});
         back.Margin=new Thickness(10,0,0,0);
@@ -684,12 +494,6 @@ partial class Pulse {
             Text="暂无待审批",FontSize=13,FontWeight=UiFonts.MediumWeight,
             Foreground=BrushOf("E5E5EA"),FontFamily=UiFonts.UiFamily,Focusable=false
         });
-        if(!String.IsNullOrEmpty(note)){
-            textCol.Children.Add(new TextBlock{
-                Text=note,FontSize=11.5,Foreground=BrushOf("8E8E93"),FontFamily=UiFonts.UiFamily,
-                TextWrapping=TextWrapping.Wrap,LineHeight=16.5,Margin=new Thickness(0,3,0,0),Focusable=false
-            });
-        }
         row.Children.Add(textCol);
         return new Border{
             Background=BrushOf("101115"),BorderBrush=BrushOf("16FFFFFF"),BorderThickness=new Thickness(0.8),

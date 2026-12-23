@@ -4,48 +4,17 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
-using Options = PluginControl.Options;
 
-[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
-public class Plan {
-    public int done {get;set;} public int total {get;set;}
-    // A missing count must not look like an explicit 0/N.
-    public Plan(){done=-1;}
-}
-public class Counts {
-    public int waiting {get;set;} public int running {get;set;} public int unread {get;set;}
-    // Missing counters must not deserialize as a legitimate all-zero frame.
-    public Counts(){waiting=running=unread=-1;}
-    internal bool Complete {get{return waiting>=0 && running>=0 && unread>=0;}}
-}
-public class Host : Counts { public string id {get;set;} public bool? online {get;set;} }
-public class Job {
-    // Assigned locally, never trusted from the snapshot.
-    internal int Number, Requests;
-    internal long? observedWaitingAt;
-    internal double endUntil;
-    internal bool Ended {get{return endUntil>0;}}
-    internal Job EndNotice(double t,int seconds){
-        var copy=(Job)MemberwiseClone();
-        copy.endUntil=t+seconds;
-        return copy;
-    }
-    public string sessionId {get;set;} public string agentId {get;set;} public string hostId {get;set;}
-    public string status {get;set;} public string model {get;set;} public string waitingKind {get;set;}
-    public string phase {get;set;} public Plan plan {get;set;}
-    public long? startedAt {get;set;} public bool waitingForUser {get;set;}
-    public bool Waiting {get{return !Ended && (waitingForUser || status=="waiting" || status=="sign_in");}}
-    internal bool NeedsAuthorization {get{return Waiting && status!="sign_in" &&
-        (waitingKind=="permission" || waitingKind=="file_access" || waitingKind=="app" || waitingKind=="origin");}}
-    public bool SummaryOnly {get{return hostId=="";}}
-    public string Key {get{return hostId.Length+":"+hostId+sessionId;}}
+sealed partial class SessionRecord {
     internal string AgentKey {
         get {
-            if(SummaryOnly || String.IsNullOrWhiteSpace(agentId))return "kettu";
-            int split=agentId.IndexOf('~');
-            string raw=(split<0?agentId:agentId.Substring(0,split)).Trim().ToLowerInvariant();
+            if(String.IsNullOrWhiteSpace(agent))return "kettu";
+            int split=agent.IndexOf('~');
+            string raw=(split<0?agent:agent.Substring(0,split)).Trim().ToLowerInvariant();
             switch(raw){
                 case "codex":return "codex";
                 case "claude":case "claude-code":return "claude";
@@ -69,13 +38,13 @@ public class Job {
     }
     internal string AgentInitial {
         get {
-            if(String.IsNullOrWhiteSpace(agentId))return "?";
-            int split=agentId.IndexOf('~');
-            string raw=(split<0?agentId:agentId.Substring(0,split)).Trim();
+            if(String.IsNullOrWhiteSpace(agent))return "?";
+            int split=agent.IndexOf('~');
+            string raw=(split<0?agent:agent.Substring(0,split)).Trim();
             return raw.Length==0?"?":raw.Substring(0,1).ToUpperInvariant();
         }
     }
-    public string Agent {
+    internal string Agent {
         get {
             switch(AgentKey){
                 case "codex":return "Codex";
@@ -123,16 +92,14 @@ public class Job {
         return label;
     }
     internal long? Since(long now){
-        if(Ended || !startedAt.HasValue || startedAt<=0 || startedAt>now)return null;
-        if(!Waiting)return startedAt;
-        if(status!="waiting" || waitingKind=="sign_in")return null;
-        return observedWaitingAt??startedAt;
+        if(Ended || !turnStartedAt.HasValue || turnStartedAt<=0 || turnStartedAt>now)return null;
+        return turnStartedAt;
     }
     internal string Duration(long now){
         long? start=Since(now);
         if(!start.HasValue || start>now)return null;
         long seconds=(now-start.Value)/1000;
-        return (Waiting?"等待约 ":"运行约 ")+(seconds>=3600 ? seconds/3600+" 小时 "+seconds/60%60+" 分" :
+        return (IsWaiting?"等待约 ":"运行约 ")+(seconds>=3600 ? seconds/3600+" 小时 "+seconds/60%60+" 分" :
             seconds>=60 ? seconds/60+" 分 "+seconds%60+" 秒" : seconds+" 秒");
     }
     internal string ShortDuration(long now){
@@ -142,21 +109,12 @@ public class Job {
         return seconds>=3600 ? seconds/3600+"h "+seconds/60%60+"m" :
             seconds>=60 ? seconds/60+"m" : seconds+"s";
     }
-    internal string Details(Options options) {
-        if(SummaryOnly)return "请在 Kettu 查看工作流请求";
-        var fields=new List<string>();
-        if(options.ShowSource)fields.Add(hostId=="local"?"本机":"远程");
-        // Never render project names, host labels, raw activity, or arbitrary model aliases.
-        string label=options.ShowModel?ModelLabel():null;
-        if(label!=null)fields.Add(label);
-        return String.Join(" · ",fields);
-    }
-    public string State {
+    internal string StateLabel {
         get {
             if(Ended)return "本轮已结束";
-            if(status=="sign_in")return "需要登录";
+            if(state=="sign_in")return "需要登录";
             if(NeedsAuthorization)return "等待授权";
-            if(Waiting) switch(waitingKind ?? status) {
+            if(IsWaiting) switch(waitingKind ?? state) {
                 case "sign_in":return "需要登录";
                 case "summary":return "待处理";
                 case "setup":return "需要设置";
@@ -178,33 +136,8 @@ public class Job {
         }
     }
 }
-public class Snapshot {
-    public int version {get;set;} public long updatedAt {get;set;}
-    public Host[] hosts {get;set;} public Job[] activeSessions {get;set;} public Counts summary {get;set;}
-    public bool Online(Job job){return hosts.Any(h=>h.id==job.hostId && h.online==true);}
-    public bool Valid {
-        get {
-            return version==1 && updatedAt>0 && summary!=null && hosts!=null && activeSessions!=null
-                && summary.Complete
-                && hosts.All(h=>h!=null && !String.IsNullOrWhiteSpace(h.id) && h.online.HasValue && h.Complete)
-                && hosts.Select(h=>h.id).Distinct().Count()==hosts.Length
-                && activeSessions.All(x=>x!=null && !String.IsNullOrWhiteSpace(x.sessionId)
-                    && (x.status=="running" || x.status=="starting" || x.status=="waiting" || x.status=="sign_in")
-                    && !String.IsNullOrWhiteSpace(x.hostId) && Online(x))
-                && summary.running==hosts.Sum(h=>(long)h.running)
-                && summary.waiting==hosts.Sum(h=>(long)h.waiting)
-                && summary.unread==hosts.Sum(h=>(long)h.unread)
-                && hosts.All(h=>h.online==true
-                    ? h.running==activeSessions.Count(x=>x.hostId==h.id && x.status=="running")
-                      && h.waiting>=activeSessions.Count(x=>x.hostId==h.id && x.Waiting)
-                    : h.running==0 && h.waiting==0 && h.unread==0)
-                && activeSessions.Select(x=>x.Key).Distinct().Count()==activeSessions.Length;
-        }
-    }
-}
-
 sealed class ToastNotice {
-    internal string Id, SessionId, Kind, Title, Body;
+    internal string Kind, Title, Body;
     internal int Priority;
     internal double Started, DurationMs, RemainingMs;
     internal bool Paused;
@@ -232,17 +165,17 @@ static class UiFonts {
 }
 
 partial class Capsule : FrameworkElement {
-    internal PulseBridge bridge;
-    internal PulseBridge.Row LiveRow(Job entry){
-        return demo || bridge==null?null:bridge.Find(entry);
+    internal bool LocalTitles=true;
+    internal bool TitlesVisible {get{return options.ShowTitles && LocalTitles;}}
+    internal string VisibleTitle(SessionRecord entry){
+        return expanded && TitlesVisible?SessionTitles.Clean(entry.title):null;
     }
-    internal readonly SessionTitles titles=new SessionTitles();
-    public Job job,recent,toastJob;
-    public Job[] others=new Job[0];
-    public Options options=new Options();
-    public bool expanded, demo, notch, approvalOpen, bridgeLive, explicitPinned, dwellActive;
+    public SessionRecord job;
+    public SessionRecord[] others=new SessionRecord[0];
+    public PulseOptions options=new PulseOptions();
+    public bool expanded, demo, notch, approvalOpen, explicitPinned, dwellActive;
     public bool ended {get{return job!=null && job.Ended;}}
-    public int active, waiting, unread, removed, page, approvalCount, toastQueued;
+    public int active, waiting, removed, approvalCount, toastQueued;
     string selectedKey;
     internal string RowIdentity(int index){
         if(!expanded || approvalOpen || index<0 || index>=VisibleRowCount)return null;
@@ -259,7 +192,7 @@ partial class Capsule : FrameworkElement {
     internal void ReconcileSelection(){
         if(selectedIndex<0)selectedKey=null;
     }
-    public string bridgeStatus, inlineWhisperKind, inlineWhisperText;
+    public string inlineWhisperKind, inlineWhisperText;
     public double approvalDrawerHeight=260;
     public ToastNotice activeToast;
     public Point? hoverPoint;
@@ -269,7 +202,7 @@ partial class Capsule : FrameworkElement {
     internal const int Rail=16, Header=40, ApprovalHeader=42, Section=20, RowTwoLine=50, RowOneLine=32, MoreRowHeight=32, GrownHeight=76, CompactHeight=32, SingleCardHeight=78, MaxRows=6;
     internal const double ExpandedWidth=408, GrownWidth=380, CompactWidth=228, ApprovalWidth=424, WaitBtnWidth=68;
     public bool IsGrown {get{return !expanded && !approvalOpen && activeToast!=null && (revealToast || (appearance.Mode!=PulseMode.Minimal && activeToast.Kind!="done" && activeToast.Kind!="ended"));}}
-    public int TotalRows {get{return job==null || job.status=="idle"?0:1+others.Length;}}
+    public int TotalRows {get{return job==null || job.state=="idle"?0:1+others.Length;}}
     public int VisibleRowCount {get{return Math.Min(MaxRows,TotalRows);}}
     public int OverflowCount {get{return Math.Max(0,TotalRows-MaxRows);}}
     public bool CompactRows {get{return TotalRows>=5;}}
@@ -283,9 +216,9 @@ partial class Capsule : FrameworkElement {
             return false;
         }
     }
-    internal Job Row(int index){return index==0?job:others[index-1];}
-    static string Group(Job entry){
-        return entry.Ended?"已结束":entry.Waiting?"待处理":entry.status=="idle"?"空闲":"运行中";
+    internal SessionRecord Row(int index){return index==0?job:others[index-1];}
+    static string Group(SessionRecord entry){
+        return entry.Ended?"已结束":entry.IsWaiting?"待处理":entry.state=="idle"?"空闲":"运行中";
     }
     internal string Summary {
         get{
@@ -294,31 +227,21 @@ partial class Capsule : FrameworkElement {
             return waiting+" 待处理"+(active==0?"":" · "+active+" 运行");
         }
     }
-    static string Identity(Job entry){
-        if(entry.SummaryOnly)return "工作流请求";
+    static string Identity(SessionRecord entry){
         return entry.Agent+(entry.Number>0?"  #"+entry.Number:"");
     }
-    internal string Heading(Job entry){
-        if(entry.SummaryOnly)return "工作流请求 × "+entry.Requests;
-        string title=titles.Get(entry);
-        var live=LiveRow(entry);
-        if(title==null && expanded && live!=null)title=live.title;
+    internal string Heading(SessionRecord entry){
+        string title=VisibleTitle(entry);
         if(title==null)return Identity(entry);
-        if(entry.Number==0)return title;
-        return "#"+entry.Number+"  "+title;
+        return entry.Number==0?title:"#"+entry.Number+"  "+title;
     }
-    internal string Subtitle(Job entry){
-        var live=LiveRow(entry);
-        if(live!=null && expanded){
-            string status=entry.Ended && live.at>=entry.startedAt.GetValueOrDefault() && now-live.at<=15000 && live.at<=now+1000 ? LocalizeOutcome(live.outcome,live.state=="error"?"error":"ended") :
-                live.state=="error"?"出错":live.state=="permission" && entry.Waiting?"等待授权":null;
-            if(!String.IsNullOrEmpty(live.preview))return (String.IsNullOrEmpty(status)?"":status+" · ")+live.preview;
-            if(!String.IsNullOrEmpty(status))return status;
+    internal string Subtitle(SessionRecord entry){
+        if(!expanded || !TitlesVisible)return null;
+        if(options.ShowPlan && entry.plan!=null && TotalRows==1){
+            string step=SessionTitles.Clean(entry.plan.step);
+            if(step!=null)return step;
         }
-        var details=entry.Details(options);
-        if(entry.AgentKey=="unknown" && titles.Get(entry)!=null)
-            return details.Length==0 ? entry.Agent : entry.Agent+" · "+details;
-        return details;
+        return options.Preview?SessionTitles.Clean(entry.preview):null;
     }
     internal static string LocalizeOutcome(string raw,string kind){
         if(String.IsNullOrEmpty(raw))return kind=="error"?"请在 Kettu 查看详细输出":kind=="limit"?"当前周期余量偏低":"";
@@ -364,7 +287,7 @@ partial class Capsule : FrameworkElement {
         get{
             if(!expanded && !approvalOpen)return Rect.Empty;
             if(IsSingleExpanded){
-                if(job!=null && job.NeedsAuthorization && !job.SummaryOnly && !demo)return Rect.Empty;
+                if(job!=null && job.NeedsAuthorization && !demo)return Rect.Empty;
                 double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
                 return new Rect(CardWidth-Rail-24,wy+42,24,24);
             }
@@ -403,8 +326,8 @@ partial class Capsule : FrameworkElement {
         }
         return Rect.Empty;
     }
-    double RightMetaWidth(Job entry){
-        if(options.ShowPlan && entry.HasPlan && !entry.SummaryOnly){
+    double RightMetaWidth(SessionRecord entry){
+        if(options.ShowPlan && entry.HasPlan){
             string frac=entry.plan.done+"/"+entry.plan.total;
             return Math.Ceiling(Format(frac,11,"CED8E9",false,true).Width)+26;
         }
@@ -416,7 +339,7 @@ partial class Capsule : FrameworkElement {
     }
     internal Rect WaitActionRect(int index){
         var row=RowRect(index);
-        if(row.IsEmpty || demo || !Row(index).NeedsAuthorization || Row(index).SummaryOnly)return Rect.Empty;
+        if(row.IsEmpty || demo || !Row(index).NeedsAuthorization)return Rect.Empty;
         var entry=Row(index);
         if(IsSingleExpanded){
             double cy=row.Top+19;
@@ -433,7 +356,7 @@ partial class Capsule : FrameworkElement {
         int index=HitRowIndex(pt);
         if(!WaitActionRect(index).Contains(pt))return null;
         // A row identifies the navigation target only. Never associate it with a command card.
-        return "wait:"+index+":"+Row(index).State+":"+RowIdentity(index);
+        return "wait:"+index+":"+Row(index).StateLabel+":"+RowIdentity(index);
     }
     double DrawWaitAction(DrawingContext dc,int index,double right){
         var r=WaitActionRect(index);
@@ -533,16 +456,16 @@ partial class Capsule : FrameworkElement {
         }
         dc.DrawGeometry(fill,edge,ShellGeometry(rect,r));
     }
-    string DotHex(Job entry){
-        return entry.Ended?BandStart[(int)SignalFor(entry)]:entry.Waiting?"FF9C3E":entry.status=="idle"?"6E7687":"FF7E3E";
+    string DotHex(SessionRecord entry){
+        return entry.Ended?BandStart[(int)SignalFor(entry)]:entry.IsWaiting?"FF9C3E":entry.state=="idle"?"6E7687":"FF7E3E";
     }
-    static string StateHex(Job entry){
-        return entry.Ended?"8E8E93":entry.Waiting?"FFB26B":entry.status=="idle"?"8E8E93":"C7C7CC";
+    static string StateHex(SessionRecord entry){
+        return entry.Ended?"8E8E93":entry.IsWaiting?"FFB26B":entry.state=="idle"?"8E8E93":"C7C7CC";
     }
     // Completion notifications may describe a different session or an older turn.
     // Keep the live snapshot authoritative until there are no active rows.
-    internal bool LiveActivity {get{return job!=null && !job.Ended && job.status!="idle" &&
-        (job.Waiting || active>0 || waiting>0);}}
+    internal bool LiveActivity {get{return job!=null && !job.Ended && job.state!="idle" &&
+        (job.IsWaiting || active>0 || waiting>0);}}
     internal bool CompletionNotice {get{
         string kind=activeToast!=null?activeToast.Kind:inlineWhisperKind;
         return kind=="done" || kind=="ended";
@@ -831,7 +754,7 @@ partial class Capsule : FrameworkElement {
             default:return Ink("E5E7EB");
         }
     }
-    internal void DrawAgentMark(DrawingContext dc,Job entry,double cx,double cy,double size=15.0,bool halo=false){
+    internal void DrawAgentMark(DrawingContext dc,SessionRecord entry,double cx,double cy,double size=15.0,bool halo=false){
         string key=entry==null?"kettu":entry.AgentKey;
         if(key=="kettu"){
             if(halo){
@@ -871,7 +794,7 @@ partial class Capsule : FrameworkElement {
         }
         dc.Pop();dc.Pop();
     }
-    void Badge(DrawingContext dc,Job entry,double cx,double cy){
+    void Badge(DrawingContext dc,SessionRecord entry,double cx,double cy){
         DrawAgentMark(dc,entry,cx,cy,15.5,false);
     }
     static readonly int[] RingPos={0,1,2,7,-1,3,6,5,4};
@@ -992,38 +915,31 @@ partial class Capsule : FrameworkElement {
             dc.DrawEllipse(OrangeAlpha(skip?0.16:opacity,hot),null,new Point(cx+x*stepX,cy+y*stepY),r,r);
         }
     }
-    Job FindToastJob(){
-        if(activeToast==null || String.IsNullOrEmpty(activeToast.SessionId))return null;
-        if(toastJob!=null && toastJob.sessionId==activeToast.SessionId)return toastJob;
-        if(job!=null && job.sessionId==activeToast.SessionId)return job;
-        for(int i=0;i<others.Length;i++)if(others[i].sessionId==activeToast.SessionId)return others[i];
-        return recent!=null && recent.sessionId==activeToast.SessionId?recent:null;
-    }
     void DrawCompact(DrawingContext dc,double w){
         double cy=CompactHeight/2.0;
         bool approval=!demo && approvalCount>0;
         bool notice=activeToast!=null && !LiveActivity && CompletionNotice && !approval;
-        bool wait=approval || job.Waiting || waiting>0;
+        bool wait=approval || job.IsWaiting || waiting>0;
         int count=ended?removed:(int)Math.Min(3L,(long)active+waiting);
         int layers=options.ShowSessions && !notice?Math.Min(3,Math.Max(1,count)):1;
         // Shape-hugging stacked silhouettes when multiple concurrent sessions exist (max 3).
         for(int i=layers-1;i>0;i--)
             dc.DrawEllipse(Ink(i==1?"3E4656":"262B36"),new Pen(Ink("000000"),1.6),new Point(22+i*6.5,cy),7.2,7.2);
-        if(notice || job.status=="idle")Fox(dc,14,cy-8,16);
+        if(notice || job.state=="idle")Fox(dc,14,cy-8,16);
         else DrawAgentMark(dc,job,22,cy,15.5,layers>1);
         string label,metric=null;
         if(approval){label="待审批";metric=approvalCount.ToString();}
         else if(notice)label=activeToast.Kind=="done"?"本轮完成":"本轮已结束";
-        else if(wait){label=job.SummaryOnly?"工作流请求":waiting>1 || !job.Waiting?"待处理":job.State;metric=Math.Max(1,waiting).ToString();}
+        else if(wait){label=waiting>1 || !job.IsWaiting?"待处理":job.StateLabel;metric=Math.Max(1,waiting).ToString();}
         else if(ended){label="本轮已结束";if(removed>1)metric=removed.ToString();}
-        else if(job.status=="idle")label="Kettu · 空闲";
+        else if(job.state=="idle")label="Kettu · 空闲";
         else if(active>1){label="运行中";metric=active.ToString();}
         else{
-            label=job.Agent+" · "+job.State;
+            label=job.Agent+" · "+job.StateLabel;
             if(options.ShowPlan && job.HasPlan)metric=job.plan.done+"/"+job.plan.total;
         }
         double left=38+6.5*(layers-1),right=w-42;
-        bool showCompactRing=!approval && !notice && !wait && !ended && active<=1 && options.ShowPlan && job.HasPlan && !job.SummaryOnly;
+        bool showCompactRing=!approval && !notice && !wait && !ended && active<=1 && options.ShowPlan && job.HasPlan;
         if(showCompactRing){
             double afterRing=DrawPlan(dc,job,right,cy);
             if(right-afterRing>right-left-48){
@@ -1041,7 +957,7 @@ partial class Capsule : FrameworkElement {
             dc.DrawText(number,new Point(right,cy-number.Height/2));
             right-=8;
         }
-        if(Format(label,12,"FFFFFF",true).Width>right-left && !wait && !notice && !ended)label=job.State;
+        if(Format(label,12,"FFFFFF",true).Width>right-left && !wait && !notice && !ended)label=job.StateLabel;
         Text(dc,label,left,cy,12,wait?"FFD29B":"F4F6FA",right-left,true);
         Matrix(dc,w-21,cy,wait?PulseSignal.Waiting:Signal,1.0,wait || notice || ended?null:job.phase);
     }
@@ -1051,10 +967,7 @@ partial class Capsule : FrameworkElement {
         string bg=n.Kind=="error"?"26FF6B63":n.Kind=="limit"?"24FFBC57":n.Kind=="done"?"2242D392":"1EFFFFFF";
         string rim=n.Kind=="error"?"48FF6B63":n.Kind=="limit"?"48FFBC57":n.Kind=="done"?"4442D392":"28FFFFFF";
         string tag=n.Kind=="error"?"执行出错":n.Kind=="limit"?"额度预警":n.Kind=="done"?"本轮完成":"本轮结束";
-        var matched=FindToastJob();
-        // Top band: Agent mark + status capsule + optional queue count / paused tag (no ticking timer!)
-        if(matched!=null)DrawAgentMark(dc,matched,Rail+7.5,20,15,false);
-        else Fox(dc,Rail,12.5,15);
+        Fox(dc,Rail,12.5,15);
         var tagFt=Format(tag,11,fg,true);
         var pillRect=new Rect(38,10.5,tagFt.Width+20,19);
         dc.DrawRoundedRectangle(Ink(bg),new Pen(Ink(rim),0.7),pillRect,9.5,9.5);
@@ -1076,21 +989,10 @@ partial class Capsule : FrameworkElement {
             dc.DrawText(qFt,new Point(rx+5,20-qFt.Height/2));
         }
         // Bottom 2 lines aligned cleanly to unified 16px rail (no internal countdown bar)
-        string title=String.IsNullOrEmpty(n.Title)?tag:n.Title;
+        string title=!TitlesVisible || String.IsNullOrEmpty(n.Title)?tag:n.Title;
         double titleMax=w-Rail*2;
-        if(matched!=null && options.ShowSource && !matched.SummaryOnly){
-            string src=matched.hostId=="local"?"本机":"远程";
-            var srcFt=Format(src,10,"9EA7B8",false);
-            double sw=srcFt.Width+10;
-            var tFt=Format(title,12.5,"F2F2F7",true);
-            double tx=Rail+Math.Min(tFt.Width,titleMax-sw-8)+6;
-            Text(dc,title,Rail,42,12.5,"F2F2F7",titleMax-sw-8,true);
-            Box(dc,tx,42-8,sw,16,5,"14FFFFFF");
-            dc.DrawText(srcFt,new Point(tx+5,42-srcFt.Height/2));
-        }else{
-            Text(dc,title,Rail,42,12.5,"F2F2F7",titleMax,true);
-        }
-        string body=LocalizeOutcome(n.Body,n.Kind);
+        Text(dc,title,Rail,42,12.5,"F2F2F7",titleMax,true);
+        string body=LocalizeOutcome(TitlesVisible?n.Body:null,n.Kind);
         if(!String.IsNullOrEmpty(body))Text(dc,body,Rail,60,11.5,"8E8E93",titleMax,false);
     }
     double DrawChip(DrawingContext dc,string text,double x,double cy,string bg="14FFFFFF",string fg="9EA7B8"){
@@ -1100,30 +1002,23 @@ partial class Capsule : FrameworkElement {
         dc.DrawText(ft,new Point(x+5,cy-ft.Height/2));
         return cw+5;
     }
-    void DrawMetaChips(DrawingContext dc,Job entry,double x,double cy,double maxRight){
+    void DrawMetaChips(DrawingContext dc,SessionRecord entry,double x,double cy,double maxRight){
         double cx=x;
-        var live=LiveRow(entry);
-        if(live!=null && expanded){
-            string status=entry.Ended && live.at>=entry.startedAt.GetValueOrDefault() && now-live.at<=15000 && live.at<=now+1000?
-                LocalizeOutcome(live.outcome,live.state=="error"?"error":"ended"):
-                live.state=="error"?"出错":live.state=="permission" && entry.Waiting?"等待授权":null;
-            if(!String.IsNullOrEmpty(live.preview)){
-                Text(dc,(String.IsNullOrEmpty(status)?"":status+" · ")+live.preview,cx,cy,11,"A4AEC1",maxRight-cx,false);
-                return;
-            }
-            if(!String.IsNullOrEmpty(status)){
-                cx+=DrawChip(dc,status,cx,cy,entry.Ended?"14FFFFFF":"24FF6B63",entry.Ended?"9EA7B8":"FF9A92");
-            }
-        }
-        if(entry.SummaryOnly){
-            Text(dc,"请在 Kettu 查看工作流请求",cx,cy,11,"9EA7B8",maxRight-cx,false);
+        string detail=Subtitle(entry);
+        if(!String.IsNullOrEmpty(detail)){
+            Text(dc,detail,cx,cy,11,"A4AEC1",maxRight-cx,false);
             return;
         }
-        if(entry.AgentKey=="unknown" && titles.Get(entry)!=null && maxRight-cx>48){
+        if(entry.Ended){
+            var outcome=LocalizeOutcome(entry.Completion.outcome,"ended");
+            if(!String.IsNullOrEmpty(outcome) && outcome!=entry.Completion.outcome)
+                cx+=DrawChip(dc,outcome,cx,cy,"14FFFFFF","9EA7B8");
+        }
+        if(entry.AgentKey=="unknown" && VisibleTitle(entry)!=null && maxRight-cx>48){
             cx+=DrawChip(dc,entry.Agent,cx,cy,"14FFFFFF","AEB6C4");
         }
         if(options.ShowSource && maxRight-cx>36){
-            cx+=DrawChip(dc,entry.hostId=="local"?"本机":"远程",cx,cy,"12FFFFFF","96A0B2");
+            cx+=DrawChip(dc,entry.Local?"本机":"远程",cx,cy,"12FFFFFF","96A0B2");
         }
         string model=options.ShowModel?entry.ModelLabel():null;
         if(model!=null && maxRight-cx>48){
@@ -1146,7 +1041,7 @@ partial class Capsule : FrameworkElement {
             wy=30;
         }
         var entry=job;
-        bool hasWaitBtn=entry.NeedsAuthorization && !entry.SummaryOnly && !demo;
+        bool hasWaitBtn=entry.NeedsAuthorization && !demo;
         double topY=wy+25,botY=wy+54;
         RowSurface(dc,RowRect(0),entry,0);
         DrawAgentMark(dc,entry,Rail+8,topY,16,false);
@@ -1155,11 +1050,11 @@ partial class Capsule : FrameworkElement {
             DrawRowHeading(dc,entry,42,topY,btnLeft-42,true);
             Matrix(dc,w-Rail-7,topY,PulseSignal.Waiting,0.92,null);
         }else{
-            var stateFt=Format(entry.State,12.5,entry.Waiting?"FFB26B":"E3E7F2",false);
+            var stateFt=Format(entry.StateLabel,12.5,entry.IsWaiting?"FFB26B":"E3E7F2",false);
             double stateX=w-Rail-stateFt.Width;
             DrawRowHeading(dc,entry,42,topY,stateX-62,true);
-            if(!entry.Ended && entry.status!="idle")
-                Matrix(dc,stateX-11,topY,SignalFor(entry),entry.Waiting?0.85:0.72,entry.Waiting?null:entry.phase);
+            if(!entry.Ended && entry.state!="idle")
+                Matrix(dc,stateX-11,topY,SignalFor(entry),entry.IsWaiting?0.85:0.72,entry.IsWaiting?null:entry.phase);
             else
                 Matrix(dc,stateX-11,topY,SignalFor(entry),0.78,null);
             dc.DrawText(stateFt,new Point(stateX,topY-stateFt.Height/2));
@@ -1194,7 +1089,7 @@ partial class Capsule : FrameworkElement {
     void DrawHeader(DrawingContext dc,double w){
         double h=approvalOpen?ApprovalHeader:Header;
         double cy=h/2.0;
-        if(demo || approvalOpen || TotalRows==0 || job==null || job.SummaryOnly)Fox(dc,Rail,cy-8,16);
+        if(demo || approvalOpen || TotalRows==0 || job==null)Fox(dc,Rail,cy-8,16);
         else DrawAgentMark(dc,job,Rail+8,cy,15.5,false);
 
         double leftUsed=Rail+22;
@@ -1208,7 +1103,7 @@ partial class Capsule : FrameworkElement {
             Text(dc,"Kettu Pulse",40,cy,12.5,"F2F2F7",120,true);
             leftUsed=124;
         }else{
-            Matrix(dc,44,cy,Signal,0.78,job!=null && !job.Waiting && !job.Ended?job.phase:null);
+            Matrix(dc,44,cy,Signal,0.78,job!=null && !job.IsWaiting && !job.Ended?job.phase:null);
             leftUsed=60;
         }
 
@@ -1232,12 +1127,10 @@ partial class Capsule : FrameworkElement {
             Text(dc,approvalOpen?"▴":"▾",btn.Right-13,btn.Y+btn.Height/2,9.5,"FB8A55",11,false);
             cursor=btn.Left-8;
         }
-        // Dynamic-width priority pills (max 2): waiting > running > unread (never truncates "28 未读"!)
         if(!approvalOpen && !demo && TotalRows>0){
             var pills=new List<Tuple<string,string,string,string>>();
             if(waiting>0)pills.Add(Tuple.Create(waiting+" 待处理","28FA8C3A","50FA8C3A","FFC285"));
             if(active>0)pills.Add(Tuple.Create(active+" 在跑","1E2028","1AFFFFFF","E5E7EB"));
-            if(unread>0)pills.Add(Tuple.Create(unread+" 未读","1A2742","385B9AFF","82B4FF"));
             // Select up to 2 highest-priority pills, then draw right-to-left in reverse so reading order stays highest-first.
             var picked=new List<Tuple<string,string,string,string,double>>();
             double avail=cursor-leftUsed-4;
@@ -1260,7 +1153,7 @@ partial class Capsule : FrameworkElement {
             }
         }
     }
-    void DrawRowHeading(DrawingContext dc,Job entry,double x,double y,double maxWidth,bool single=false){
+    void DrawRowHeading(DrawingContext dc,SessionRecord entry,double x,double y,double maxWidth,bool single=false){
         string full=Heading(entry);
         if(full.StartsWith("#") && full.Contains("  ")){
             int sep=full.IndexOf("  ",StringComparison.Ordinal);
@@ -1282,11 +1175,11 @@ partial class Capsule : FrameworkElement {
         int hit=expanded && !approvalOpen && pt.HasValue?HitRowIndex(pt.Value):-1;
         if(hit!=hotRow){hotRow=hit;hotSince=tick;}
     }
-    void RowSurface(DrawingContext dc,Rect rect,Job entry,int index){
+    void RowSurface(DrawingContext dc,Rect rect,SessionRecord entry,int index){
         bool selected=index==selectedIndex;
         if(selected){
             dc.DrawRoundedRectangle(Ink("245B9AFF"),new Pen(Ink("735B9AFF"),0.8),rect,10,10);
-        }else if(entry.Waiting){
+        }else if(entry.IsWaiting){
             dc.DrawRoundedRectangle(Ink("1CFF903E"),new Pen(Ink("4DFF903E"),0.7),rect,10,10);
         }else if(index==0){
             dc.DrawRoundedRectangle(Ink("151518"),new Pen(Ink("18FFFFFF"),0.6),rect,10,10);
@@ -1298,10 +1191,10 @@ partial class Capsule : FrameworkElement {
             dc.Pop();
         }
     }
-    double DrawPlan(DrawingContext dc,Job entry,double right,double cy){
-        if(!options.ShowPlan || !entry.HasPlan || entry.SummaryOnly)return right;
+    double DrawPlan(DrawingContext dc,SessionRecord entry,double right,double cy){
+        if(!options.ShowPlan || !entry.HasPlan)return right;
         double ratio=(double)entry.plan.done/entry.plan.total;
-        string tint=entry.Waiting?"FFBC57":"42D392";
+        string tint=entry.IsWaiting?"FFBC57":"42D392";
         var ft=Format(entry.plan.done+"/"+entry.plan.total,11,"CED8E9",false,true);
         right-=ft.Width;
         dc.DrawText(ft,new Point(right,cy-ft.Height/2));
@@ -1320,7 +1213,7 @@ partial class Capsule : FrameworkElement {
         }
         return cx-14;
     }
-    void DrawRow(DrawingContext dc,Job entry,int index,double y){
+    void DrawRow(DrawingContext dc,SessionRecord entry,int index,double y){
         var rect=RowRect(index);
         RowSurface(dc,rect,entry,index);
         double cy=rect.Top+rect.Height/2;
@@ -1330,14 +1223,14 @@ partial class Capsule : FrameworkElement {
 
         // Far-right fixed 16px signal slot (aligned across every row)
         double sigCx=right-8;
-        bool running=!entry.Ended && !entry.Waiting && (entry.status=="running" || entry.status=="starting");
-        if(entry.Waiting)Matrix(dc,sigCx,top,PulseSignal.Waiting,0.85,null);
+        bool running=!entry.Ended && !entry.IsWaiting && (entry.state=="running" || entry.state=="starting");
+        if(entry.IsWaiting)Matrix(dc,sigCx,top,PulseSignal.Waiting,0.85,null);
         else if(running)Matrix(dc,sigCx,top,SignalFor(entry),0.72,entry.phase);
         else if(index==selectedIndex)DrawHaloDot(dc,sigCx,top,"5B9AFF","385B9AFF",3.1,5.6);
         else if(entry.Ended)Matrix(dc,sigCx,top,SignalFor(entry),0.72,null);
         right-=24;
 
-        bool calm=!entry.Waiting && !running;
+        bool calm=!entry.IsWaiting && !running;
         if(CompactRows && hotRow==index && calm && !entry.NeedsAuthorization){
             var openFt=Format("打开 ↗",11,"E5E7EB",false);
             right-=openFt.Width;
@@ -1361,7 +1254,7 @@ partial class Capsule : FrameworkElement {
         }
 
         // "去处理 ↗" sits cleanly to the left of aligned time & orange indicator!
-        if(entry.NeedsAuthorization && !entry.SummaryOnly && !demo){
+        if(entry.NeedsAuthorization && !demo){
             right=DrawWaitAction(dc,index,right);
         }
 
@@ -1391,7 +1284,7 @@ partial class Capsule : FrameworkElement {
         for(int i=0;i<VisibleRowCount;i++){
             var entry=Row(i);
             if(groups && (i==0 || Group(entry)!=Group(Row(i-1)))){
-                int grpCount=entry.Ended?removed:entry.Waiting?waiting:active;
+                int grpCount=entry.Ended?removed:entry.IsWaiting?waiting:active;
                 Text(dc,Group(entry)+" "+grpCount,Rail,y+10,11,"7C8698",150,false);
                 y+=Section;
             }
