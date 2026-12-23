@@ -484,13 +484,13 @@ partial class Pulse {
         var other=Demo(0);other.Number=2;other.activity.kind="write";other.id="another";
         other.plan=new Plan{done=1,total=5};other.turnStartedAt=1050000;
         var cap=new Capsule{job=first,others=new[]{other},expanded=true,active=2,now=1095000};
-        Checks.Check(cap.PinButtonRect.IsEmpty && !cap.HitPinButton(new Point(cap.OpenKettuRect.Left-14,19)) &&
-            cap.HitOpenKettu(new Point(cap.OpenKettuRect.Left+12,19)),
-            "multi header removes pin button and preserves Kettu open target");
+        Checks.Check(cap.PinButtonRect.IsEmpty && !cap.HitPinButton(new Point(cap.CollapseButtonRect.Left-14,19)) &&
+            cap.HitCollapseButton(new Point(cap.CollapseButtonRect.Left+12,19)),
+            "multi header removes pin button and preserves collapse target");
         cap.approvalCount=1;
-        Checks.Check(cap.ApprovalButtonRect.Right<cap.OpenKettuRect.Left &&
-            !cap.HitApprovalButton(new Point(cap.OpenKettuRect.Left+12,19)),
-            "approval trigger separated from Kettu open target");
+        Checks.Check(cap.ApprovalButtonRect.Right<cap.CollapseButtonRect.Left &&
+            !cap.HitApprovalButton(new Point(cap.CollapseButtonRect.Left+12,19)),
+            "approval trigger separated from collapse target");
         cap.approvalCount=0;
         first.title="研发管家";other.title="整理项目周报";cap.options.ShowTitles=true;
         foreach(PulseMode mode in Enum.GetValues(typeof(PulseMode))){
@@ -505,15 +505,16 @@ partial class Pulse {
             // Compare all BGRA channels at 120 DPI, including the entire bottom band.
             int width=(int)Math.Ceiling(cap.CardWidth*1.25);
             var r0=cap.RowRect(0);
-            int yMin=(int)Math.Floor(r0.Top*1.25),yMax=(int)Math.Ceiling((r0.Top+30)*1.25);
-            int xMin=(int)Math.Floor((cap.CardWidth-Capsule.Rail-24-56)*1.25);
-            int xMax=(int)Math.Ceiling((cap.CardWidth-Capsule.Rail-22)*1.25);
+            int yMin=(int)Math.Floor(r0.Top*1.25),yMax=(int)Math.Ceiling((r0.Top+34)*1.25);
+            int xMin=(int)Math.Floor((cap.RightX-62)*1.25);
+            int xMax=(int)Math.Ceiling((cap.RightX+2)*1.25);
+            int splitX=(int)Math.Floor((cap.RightX-28)*1.25);
             bool ring=false,digit=false,localized=true;
             for(int i=0;i<before.Length;i++){
                 if(before[i]==after[i])continue;
                 int x=i/4%width,y=i/4/width;
-                if(y>=yMin && y<=yMax && x>=xMin && x<xMin+44)ring=true;
-                else if(y>=yMin && y<=yMax && x>=xMin+44 && x<=xMax)digit=true;
+                if(y>=yMin && y<=yMax && x>=xMin && x<splitX)ring=true;
+                else if(y>=yMin && y<=yMax && x>=splitX && x<=xMax)digit=true;
                 else localized=false;
             }
             Checks.Check(ring,mode+" first row progress arc changes");
@@ -531,26 +532,28 @@ partial class Pulse {
         first.plan.done=0;
         Checks.Check(hidden.SequenceEqual(Checks.Draw(cap,1.25)),"hidden row plan changes no pixels");
         var pill=new Capsule{job=Demo(0),active=2,notch=true};
+        pill.options.ShowTitles=true;
         pill.appearance.Mode=PulseMode.Flow;
         pill.appearance.Motion=false;
         pill.job.activity.kind="think";
         RenderAppearance(pill,"compact-multi-125");
         var thinking=Checks.Draw(pill,1.25);
         pill.tick=.43;
-        Checks.Check(thinking.SequenceEqual(Checks.Draw(pill,1.25)),"compact matrix static without motion");
-        pill.job.activity.kind="write";
-        var reply=Checks.Draw(pill,1.25);
-        Checks.Check(Enumerable.Range(0,reply.Length).Any(k=>k/4%285>=248 && k/4/285<31 && reply[k]!=thinking[k]),
-            "static reply and thinking signals differ on right");
+        Checks.Check(thinking.SequenceEqual(Checks.Draw(pill,1.25)),"compact capsule static without motion");
         pill.job=Demo(1);pill.active=1;pill.waiting=1;
         RenderAppearance(pill,"compact-wait-125");
-        if(pill.options.ShowSessions){
-            var mixed=Checks.Draw(pill,1.25);
-            pill.active=0;
-            var alone=Checks.Draw(pill,1.25);
-            Checks.Check(Enumerable.Range(0,alone.Length).Any(k=>k/4%285<45 && alone[k]!=mixed[k]),
-                "one running plus one waiting shows two layers");
-        }
+        var mixed=Checks.Draw(pill,1.25);
+        pill.active=0;
+        var alone=Checks.Draw(pill,1.25);
+        Checks.Check(!alone.SequenceEqual(mixed),"compact waiting+running differs from waiting-only");
+        // Verify privacy mode on collapsed capsule hides focus name
+        pill.job.title="绝密内部项目";pill.active=2;pill.waiting=1;
+        pill.options.ShowTitles=false;
+        var privA=Checks.Draw(pill,1.25);
+        pill.job.title="完全不同的秘密名字";
+        var privB=Checks.Draw(pill,1.25);
+        Checks.Check(privA.SequenceEqual(privB),"compact privacy mode hides task name completely");
+        pill.options.ShowTitles=true;
         // Verify 15 brand icons + aliases + unknown initial fallback
         var brandCases=new[]{
             Tuple.Create("codex","codex","Codex"),
@@ -577,53 +580,35 @@ partial class Pulse {
             var bj=new SessionRecord{agent=bc.Item1,hostId="local",id="b-"+bc.Item1,state="running",activity=new SessionActivity{kind="edit"}};
             Checks.Check(bj.AgentKey==bc.Item2 && bj.Agent==bc.Item3,"brand mapping "+bc.Item1+" -> "+bc.Item2+"/"+bc.Item3);
             var bcap=new Capsule{job=bj,active=1,expanded=false,now=1095000};
+            bcap.options.ShowTitles=true;
             var bpx=Checks.Draw(bcap,1.25);
             Checks.Check(bpx.Length>0,"brand renders "+bc.Item1);
         }
         var unknownJob=new SessionRecord{agent="my-custom-agent",hostId="local",id="unk",state="running",activity=new SessionActivity{kind="edit"}};
         Checks.Check(unknownJob.AgentKey=="unknown" && unknownJob.AgentInitial=="M","unknown agent uses initial letter, never Kettu");
-        // Verify unified warm-orange 8-phase TurnDots animate and stay static with motion off
-        var phases8=new[]{"chase","think","read","search","edit","fetch","compact","write"};
-        var phaseStatic=new System.Collections.Generic.List<byte[]>();
-        foreach(var ph in phases8){
-            var pCap=new Capsule{job=Demo(0),active=1,expanded=false,notch=true};
-            pCap.job.activity.kind=ph;pCap.job.plan=null;
-            pCap.appearance.Mode=PulseMode.Flow;pCap.appearance.Motion=false;
-            pCap.tick=0;var ps0=Checks.Draw(pCap,1.25);
-            pCap.tick=0.33;var ps1=Checks.Draw(pCap,1.25);
-            Checks.Check(ps0.SequenceEqual(ps1),"TurnDots static with motion off: "+ph);
-            phaseStatic.Add(ps0);
-            pCap.appearance.Motion=true;
-            if(pCap.Animate){
-                pCap.tick=0;var pa0=Checks.Draw(pCap,1.25);
-                pCap.tick=0.22;var pa1=Checks.Draw(pCap,1.25);
-                Checks.Check(!pa0.SequenceEqual(pa1),"TurnDots animates: "+ph);
-            }
-        }
-        Checks.Check(!phaseStatic[0].SequenceEqual(phaseStatic[1]) && !phaseStatic[4].SequenceEqual(phaseStatic[7]),
-            "TurnDots static snapshots differ by phase");
-        // Verify compact single-session with plan renders green PlanRing
+        // Verify compact single-session with plan renders V27 mint PlanRing + fraction
         var compactPlanCap=new Capsule{job=Demo(0),active=1,expanded=false,notch=true};
+        compactPlanCap.options.ShowTitles=true;
         compactPlanCap.appearance.Mode=PulseMode.Flow;compactPlanCap.appearance.Motion=false;
         compactPlanCap.job.plan=new Plan{done=2,total=3};
         var withPlan=Checks.Draw(compactPlanCap,1.25);
         RenderAppearance(compactPlanCap,"compact-plan-125");
         compactPlanCap.job.plan=null;
         var noPlan=Checks.Draw(compactPlanCap,1.25);
-        Checks.Check(!withPlan.SequenceEqual(noPlan),"compact solo session draws green PlanRing + count");
+        Checks.Check(!withPlan.SequenceEqual(noPlan),"compact solo session draws V27 PlanRing + count");
         // Verify single waiting authorization removes duplicate bottom OpenKettuRect
         var singleWaitCap=new Capsule{job=Demo(1),waiting=1,expanded=true,now=1095000};
         Checks.Check(singleWaitCap.IsSingleExpanded && singleWaitCap.OpenKettuRect.IsEmpty && !singleWaitCap.WaitActionRect(0).IsEmpty,
-            "single waiting auth removes duplicate bottom arrow when 去处理 ↗ is shown");
+            "single waiting auth removes duplicate bottom arrow when 去处理 is shown");
         RenderAppearance(singleWaitCap,"wait-single-dedup-125");
         // Verify geometric morph frame rendering (compact -> expanded shell stays anchored & clips cleanly)
         var morphCap=new Capsule{job=Demo(0),active=1,expanded=true,notch=true,now=1095000};
         morphCap.morphing=true;morphCap.morphExpanding=true;morphCap.morphBottom=false;morphCap.morphAlign="center";
-        morphCap.morphTargetW=408;morphCap.morphTargetH=78;morphCap.morphGhostW=228;morphCap.morphGhostH=32;
-        morphCap.Width=408;morphCap.Height=78;
-        morphCap.morphCurW=260;morphCap.morphCurH=42;morphCap.morphCurR=15;morphCap.morphTargetAlpha=0.35;morphCap.morphSlideY=4;
+        morphCap.morphTargetW=396;morphCap.morphTargetH=98;morphCap.morphGhostW=252;morphCap.morphGhostH=32;
+        morphCap.Width=396;morphCap.Height=98;
+        morphCap.morphCurW=270;morphCap.morphCurH=48;morphCap.morphCurR=16;morphCap.morphTargetAlpha=0.35;morphCap.morphSlideY=4;
         var mMid=Checks.Draw(morphCap,1.25);
-        morphCap.morphCurW=390;morphCap.morphCurH=74;morphCap.morphCurR=19;morphCap.morphTargetAlpha=0.92;morphCap.morphSlideY=0.5;
+        morphCap.morphCurW=382;morphCap.morphCurH=92;morphCap.morphCurR=18;morphCap.morphTargetAlpha=0.92;morphCap.morphSlideY=0.5;
         var mEnd=Checks.Draw(morphCap,1.25);
         Checks.Check(mMid.Length>0 && !mMid.SequenceEqual(mEnd),"morph transition smoothly grows clipped shell");
         morphCap.morphing=false;
@@ -639,7 +624,7 @@ partial class Pulse {
         var denseJobs=Enumerable.Range(0,4).Select(i=>{var j=Demo(0);j.id="d"+i;j.Number=i+2;return j;}).Concat(new[]{endedRow}).ToArray();
         var denseCap=new Capsule{job=Demo(0),others=denseJobs,expanded=true,active=5,now=1095000};
         denseCap.appearance.Motion=false;
-        Checks.Check(denseCap.CompactRows && denseCap.CardWidth==408,"dense list locks to fixed 408px width");
+        Checks.Check(denseCap.CompactRows && denseCap.CardWidth==396,"dense list locks to V27 normal 396px width");
         var calmCold=Checks.Draw(denseCap,1.25);
         var endedRect=denseCap.RowRect(5);
         denseCap.UpdateHoverRow(new Point(80,endedRect.Top+12));
@@ -654,6 +639,236 @@ partial class Pulse {
         ui.selectedIndex=0;
         Checks.Check(HandleKey(System.Windows.Input.Key.Enter) && !explicitPinned,"Enter on non-approval selected row triggers collapse/open");
         requireLeaveBeforeHover=false;
+        CheckV27Views();
+    }
+    static RenderTargetBitmap RenderOnBackdrop(Capsule cap,double pad=24){
+        double w=cap.CardWidth,h=cap.CardHeight;
+        cap.Width=w;cap.Height=h;
+        cap.Measure(new Size(w,h));cap.Arrange(new Rect(0,0,w,h));
+        cap.InvalidateVisual();cap.UpdateLayout();
+        var part=new RenderTargetBitmap((int)Math.Round(w*2),(int)Math.Round(h*2),192,192,PixelFormats.Pbgra32);
+        part.Render(cap);part.Freeze();
+        double tw=w+pad*2,th=h+pad*2;
+        var dv=new DrawingVisual();
+        using(var dc=dv.RenderOpen()){
+            var bg=new LinearGradientBrush(Color.FromRgb(24,29,42),Color.FromRgb(14,17,24),90);
+            dc.DrawRectangle(bg,null,new Rect(0,0,tw,th));
+            dc.DrawImage(part,new Rect(pad,pad,w,h));
+        }
+        var bmp=new RenderTargetBitmap((int)Math.Round(tw*2),(int)Math.Round(th*2),192,192,PixelFormats.Pbgra32);
+        bmp.Render(dv);bmp.Freeze();
+        return bmp;
+    }
+    RenderTargetBitmap RenderWindowOnBackdrop(double pad=24){
+        var shot=CaptureWholeWindow(1.0);
+        double w=ui.CardWidth,h=ui.CardHeight;
+        double tw=w+pad*2,th=h+pad*2;
+        var dv=new DrawingVisual();
+        using(var dc=dv.RenderOpen()){
+            var bg=new LinearGradientBrush(Color.FromRgb(24,29,42),Color.FromRgb(14,17,24),90);
+            dc.DrawRectangle(bg,null,new Rect(0,0,tw,th));
+            dc.DrawImage(shot,new Rect(pad,pad,w,h));
+        }
+        var bmp=new RenderTargetBitmap((int)Math.Round(tw*2),(int)Math.Round(th*2),192,192,PixelFormats.Pbgra32);
+        bmp.Render(dv);bmp.Freeze();
+        return bmp;
+    }
+    void CheckV27Views(){
+        long now=NativeStdio.NowMs;
+        // 1. Verify three size tiers (small / normal / large) exact DIP dimensions
+        var sizeCap=new Capsule{job=Demo(0),active=1,expanded=false};
+        sizeCap.options.Size="small";
+        Checks.Check(sizeCap.CardWidth==232 && sizeCap.CardHeight==28,"V27 small collapsed 232x28");
+        sizeCap.expanded=true;
+        Checks.Check(sizeCap.CardWidth==364,"V27 small expanded width 364");
+        sizeCap.options.Size="normal";sizeCap.expanded=false;
+        Checks.Check(sizeCap.CardWidth==252 && sizeCap.CardHeight==32,"V27 normal collapsed 252x32");
+        sizeCap.expanded=true;
+        Checks.Check(sizeCap.CardWidth==396,"V27 normal expanded width 396");
+        sizeCap.options.Size="large";sizeCap.expanded=false;
+        Checks.Check(sizeCap.CardWidth==280 && sizeCap.CardHeight==36,"V27 large collapsed 280x36");
+        sizeCap.expanded=true;
+        Checks.Check(sizeCap.CardWidth==420,"V27 large expanded width 420");
+
+        // 2. Build realistic V27 Multi-Session fixture (Bot group 研发管家 + independent session + recentDone)
+        var multiFrame=new PulseSync{
+            at=now,
+            settings=new PulseOptions{ShowTitles=true,ShowPlan=true,ShowModel=true,ShowSource=true,ShowDuration=true,CapsuleMotion=false},
+            bots=new[]{new BotInfo{id="bot-dev",name="研发管家",handle="@dev",agent="codex",sessionId="s-main",working=true,needsUser=true}},
+            sessions=new[]{
+                new SessionRecord{id="s-main",origin="bot_main",botId="bot-dev",agent="codex",model="gpt-5.2-codex",
+                    title="研发管家",state="running",doing=true,turnStartedAt=now-180000},
+                new SessionRecord{id="s-wait",origin="bot_work",botId="bot-dev",parentId="s-main",agent="claude",
+                    model="claude-sonnet-4",projectName="kettu-plugins",title="部署脚本权限确认",
+                    state="awaiting_permission",waiting=true,waitingKind="permission",turnStartedAt=now-45000},
+                new SessionRecord{id="s-run",origin="bot_work",botId="bot-dev",parentId="s-main",agent="antigravity",
+                    model="gemini-2.5-pro",projectName="kettu-plugins",title="升级 Windows V27 灵动岛样式",
+                    state="running",doing=true,activity=new SessionActivity{kind="edit"},turnStartedAt=now-125000},
+                new SessionRecord{id="s-solo",origin="user",agent="codex",model="gpt-5.2-codex",
+                    projectName="gas-assistant",title="整理气田问答检索索引",
+                    state="running",doing=true,activity=new SessionActivity{kind="read"},
+                    plan=new Plan{done=3,total=5,current=4,step="写入向量分片并校验召回"},turnStartedAt=now-95000}
+            },
+            recentDone=new[]{
+                new RecentDoneRecord{id="d1",sessionId="old1",botId="bot-dev",botName="研发管家",title="修复 stdio 帧分包边界",outcome="end_turn",endedAt=now-120000},
+                new RecentDoneRecord{id="d2",sessionId="old2",botId="bot-dev",botName="研发管家",title="核对 0.1.98 插件清单",outcome="end_turn",endedAt=now-360000}
+            },
+            approvals=new[]{
+                new ApprovalCard{id="req_8f2a1c",token="tok-v27-1",title="部署脚本权限确认",tool="shell",
+                    command="powershell -NoProfile -File .\\scripts\\deploy.ps1 -Env staging --dry-run",
+                    paths=new[]{"F:\\Desktop\\personal\\project\\kettu-plugins\\scripts\\deploy.ps1"},
+                    verifiedSession=false,expiresAt=now+115000}
+            }
+        };
+        var multiState=new MonitorState();
+        multiState.Next(multiFrame,10,now);
+
+        // View 1: V27 Collapsed Capsule showcase (normal Bot + todo/run, solo plan, privacy mode, notch, 3 sizes)
+        var capSheet=new DrawingVisual();
+        using(var dc=capSheet.RenderOpen()){
+            var bg=new LinearGradientBrush(Color.FromRgb(24,29,42),Color.FromRgb(14,17,24),90);
+            dc.DrawRectangle(bg,null,new Rect(0,0,460,340));
+            var variants=new Tuple<string,Capsule>[]{
+                Tuple.Create("标准 · Bot 焦点（待办 | 运行）",new Capsule{
+                    job=multiState.jobs[0],groups=multiState.Groups,active=2,waiting=1,approvalCount=1,
+                    options=new PulseOptions{ShowTitles=true,Size="normal",CapsuleMotion=false},now=now}),
+                Tuple.Create("标准 · 贴顶刘海（Notch）",new Capsule{
+                    job=multiState.jobs[0],groups=multiState.Groups,active=2,waiting=1,approvalCount=1,notch=true,
+                    options=new PulseOptions{ShowTitles=true,Size="normal",Style="notch",CapsuleMotion=false},now=now}),
+                Tuple.Create("隐私模式（隐藏任务名）",new Capsule{
+                    job=multiState.jobs[0],groups=multiState.Groups,active=2,waiting=1,approvalCount=1,
+                    options=new PulseOptions{ShowTitles=false,Size="normal",CapsuleMotion=false},now=now}),
+                Tuple.Create("轻巧（small 232×28）· 单任务计划",new Capsule{
+                    job=multiFrame.sessions[3],active=1,waiting=0,
+                    options=new PulseOptions{ShowTitles=true,Size="small",ShowPlan=true,CapsuleMotion=false},now=now}),
+                Tuple.Create("大字（large 280×36）· Bot 焦点",new Capsule{
+                    job=multiState.jobs[0],groups=multiState.Groups,active=2,waiting=1,approvalCount=1,
+                    options=new PulseOptions{ShowTitles=true,Size="large",CapsuleMotion=false},now=now})
+            };
+            double vy=18;
+            foreach(var v in variants){
+                var lbl=new FormattedText(v.Item1,System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
+                    FlowDirection.LeftToRight,UiFonts.Regular,11,Capsule.Ink("9EA8B8"),2.0);
+                dc.DrawText(lbl,new Point(22,vy));
+                var c=v.Item2;
+                double cw=c.CardWidth,ch=c.CardHeight;
+                c.Width=cw;c.Height=ch;c.Measure(new Size(cw,ch));c.Arrange(new Rect(0,0,cw,ch));c.UpdateLayout();
+                var bmp=new RenderTargetBitmap((int)Math.Round(cw*2),(int)Math.Round(ch*2),192,192,PixelFormats.Pbgra32);
+                bmp.Render(c);bmp.Freeze();
+                dc.DrawImage(bmp,new Rect(22,vy+16,cw,ch));
+                vy+=16+ch+14;
+            }
+        }
+        var capImg=new RenderTargetBitmap(920,680,192,192,PixelFormats.Pbgra32);
+        capImg.Render(capSheet);capImg.Freeze();
+        SaveAppearanceImage(capImg,"v27-capsule");
+        Checks.Check(new FileInfo("v27-capsule.png").Length>2048,"V27 capsule preview rendered");
+
+        // View 2: V27 Multi-Session (default expanded)
+        var multiCap=new Capsule{
+            job=multiState.jobs[0],others=multiState.OtherRows(false),groups=multiState.Groups,
+            recentDone=multiFrame.recentDone,expanded=true,active=2,waiting=1,approvalCount=1,
+            options=multiFrame.settings,now=now
+        };
+        multiCap.appearance.Motion=false;
+        var multiImg=RenderOnBackdrop(multiCap,24);
+        SaveAppearanceImage(multiImg,"v27-multi");
+        Checks.Check(new FileInfo("v27-multi.png").Length>4096,"V27 multi-session preview rendered");
+        // Verify Bot collapse hides running child while preserving waiting child, and Completed toggle expands 2-col grid
+        double hOpen=multiCap.CardHeight;
+        string hitBot=multiCap.HitBotHeader(new Point(80,62));
+        Checks.Check(hitBot=="bot-dev","V27 bot header hit test detects bot-dev");
+        multiCap.ToggleBotCollapse(hitBot);
+        double hFolded=multiCap.CardHeight;
+        Checks.Check(hFolded<hOpen && multiCap.WaitActionAt(new Point(multiCap.RightX-20,115))!=null,
+            "V27 collapsed bot hides running child while keeping waiting child + 去处理 visible");
+        multiCap.doneExpanded=true;
+        var multiDoneImg=RenderOnBackdrop(multiCap,24);
+        SaveAppearanceImage(multiDoneImg,"v27-multi-states");
+        Checks.Check(multiCap.CardHeight>hFolded,"V27 completed section expands 2-column grid");
+
+        // View 3: V27 Single Task with Plan (default + expanded meta strip)
+        var singleJob=multiFrame.sessions[3];
+        var singleCap=new Capsule{
+            job=singleJob,expanded=true,active=1,waiting=0,
+            options=new PulseOptions{ShowTitles=true,ShowPlan=true,ShowModel=true,ShowSource=true,ShowDuration=true,CapsuleMotion=false},
+            now=now
+        };
+        singleCap.appearance.Motion=false;
+        Checks.Check(singleCap.IsSingleExpanded && singleCap.CardWidth==396,"V27 single task card width 396");
+        double hSingleCompact=singleCap.CardHeight;
+        var sPart1=new RenderTargetBitmap((int)Math.Round(singleCap.CardWidth*2),(int)Math.Round(hSingleCompact*2),192,192,PixelFormats.Pbgra32);
+        singleCap.Width=singleCap.CardWidth;singleCap.Height=hSingleCompact;
+        singleCap.Measure(new Size(singleCap.Width,singleCap.Height));singleCap.Arrange(new Rect(0,0,singleCap.Width,singleCap.Height));singleCap.UpdateLayout();
+        sPart1.Render(singleCap);sPart1.Freeze();
+
+        singleCap.singleMetaExpanded=true;
+        double hSingleMeta=singleCap.CardHeight;
+        Checks.Check(hSingleMeta>hSingleCompact,"V27 single task meta strip expands height");
+        var sPart2=new RenderTargetBitmap((int)Math.Round(singleCap.CardWidth*2),(int)Math.Round(hSingleMeta*2),192,192,PixelFormats.Pbgra32);
+        singleCap.Width=singleCap.CardWidth;singleCap.Height=hSingleMeta;
+        singleCap.Measure(new Size(singleCap.Width,singleCap.Height));singleCap.Arrange(new Rect(0,0,singleCap.Width,singleCap.Height));singleCap.UpdateLayout();
+        sPart2.Render(singleCap);sPart2.Freeze();
+
+        // Also check no plan shrinks height and never fabricates bar
+        singleCap.singleMetaExpanded=false;
+        var noPlanJob=new SessionRecord{id="np",agent="codex",model="gpt-5.2-codex",title="普通对话任务",state="running",doing=true,activity=new SessionActivity{kind="think"}};
+        singleCap.job=noPlanJob;
+        Checks.Check(singleCap.CardHeight<hSingleCompact,"V27 single task without plan omits progress bar");
+
+        var singleSheet=new DrawingVisual();
+        double shW=396+48, shH=hSingleCompact+hSingleMeta+88;
+        using(var dc=singleSheet.RenderOpen()){
+            var bg=new LinearGradientBrush(Color.FromRgb(24,29,42),Color.FromRgb(14,17,24),90);
+            dc.DrawRectangle(bg,null,new Rect(0,0,shW,shH));
+            var l1=new FormattedText("单任务默认态（带分段计划条）",System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
+                FlowDirection.LeftToRight,UiFonts.Regular,11,Capsule.Ink("9EA8B8"),2.0);
+            dc.DrawText(l1,new Point(24,14));
+            dc.DrawImage(sPart1,new Rect(24,32,396,hSingleCompact));
+            var l2=new FormattedText("展开「设备信息」元信息条",System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
+                FlowDirection.LeftToRight,UiFonts.Regular,11,Capsule.Ink("9EA8B8"),2.0);
+            dc.DrawText(l2,new Point(24,32+hSingleCompact+18));
+            dc.DrawImage(sPart2,new Rect(24,32+hSingleCompact+36,396,hSingleMeta));
+        }
+        var singleImg=new RenderTargetBitmap((int)Math.Round(shW*2),(int)Math.Round(shH*2),192,192,PixelFormats.Pbgra32);
+        singleImg.Render(singleSheet);singleImg.Freeze();
+        SaveAppearanceImage(singleImg,"v27-single");
+        Checks.Check(new FileInfo("v27-single.png").Length>3072,"V27 single task preview rendered");
+
+        // View 4: V27 Command Approval Card (both unverified default & verifiedSession=true)
+        var unverifiedCard=multiFrame.approvals[0];
+        ApplySync(multiFrame);
+        OpenApproval();
+        Present(200,false);
+        string unvText=CollectText(approvalHost);
+        Checks.Check(unvText.Contains("仅收到会话标题，请在 Kettu 核对来源") && unvText.Contains("去 Kettu 核对 ↗") &&
+            unvText.Contains("复制") && !unvText.Contains("允许一次"),
+            "V27 unverified approval shows warning strip, copy button and 去 Kettu 核对 ↗");
+        SaveAppearanceImage(RenderWindowOnBackdrop(24),"v27-approval");
+        Checks.Check(new FileInfo("v27-approval.png").Length>4096,"V27 unverified approval preview rendered");
+
+        var verifiedFrame=new PulseSync{
+            at=now+1000,
+            settings=multiFrame.settings,
+            bots=multiFrame.bots,
+            sessions=multiFrame.sessions,
+            approvals=new[]{
+                new ApprovalCard{id="req_9c4b2e",token="tok-v27-2",title="运行全量单元测试",tool="shell",
+                    command="powershell -NoProfile -ExecutionPolicy Bypass -File .\\windows\\kettu-pulse\\build.ps1",
+                    paths=new[]{"F:\\Desktop\\personal\\project\\kettu-plugins\\windows\\kettu-pulse"},
+                    verifiedSession=true,sessionId="s-run",expiresAt=now+175000}
+            }
+        };
+        ApplySync(verifiedFrame);
+        OpenApproval();
+        Present(201,false);
+        string verText=CollectText(approvalHost);
+        Checks.Check(!verText.Contains("仅收到会话标题") && verText.Contains("研发管家派发") &&
+            verText.Contains("允许一次") && verText.Contains("拒绝") && verText.Contains("复制"),
+            "V27 verified approval shows BOT source, copy button, 拒绝 and 允许一次 without warning strip");
+        SaveAppearanceImage(RenderWindowOnBackdrop(24),"v27-approval-verified");
+        Checks.Check(new FileInfo("v27-approval-verified.png").Length>4096,"V27 verified approval preview rendered");
+        CloseApproval(false);
     }
     static void CheckMinimalBand(){
         var entry=Demo(0);
@@ -662,10 +877,12 @@ partial class Pulse {
         cap.appearance.Mode=PulseMode.Minimal;
         cap.others[0].plan=new Plan{done=1,total=2};
         cap.appearance.Motion=false;
+        int stride=(int)Math.Ceiling(cap.CardWidth*1.25);
+        int hPx=(int)Math.Ceiling(cap.CardHeight*1.25);
         var sheet=new DrawingVisual();
         using(var dc=sheet.RenderOpen()){
-            dc.DrawRectangle(Brushes.White,null,new Rect(0,0,320,288));
-            dc.DrawRectangle(Capsule.Ink("151E30"),null,new Rect(320,0,320,288));
+            dc.DrawRectangle(Brushes.White,null,new Rect(0,0,340,288));
+            dc.DrawRectangle(Capsule.Ink("151E30"),null,new Rect(340,0,340,288));
             int row=0;
             foreach(int n in new[]{0,2,3,-1,-2}){
                 entry.waiting=n!=-2;
@@ -675,15 +892,16 @@ partial class Pulse {
                 var shot=RenderAppearance(cap,"edge-"+row);
                 string label=n==-2?"执行中 · 无计划":n==-1?"等待 · 无计划":"等待 · "+n+" / 3";
                 for(int col=0;col<2;col++){
-                    double x=col*320+46,y=row*56+12;
+                    double x=col*340+44,y=row*56+12;
                     var text=new FormattedText(label,System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
                         FlowDirection.LeftToRight,UiFonts.Medium,13,col==0?Brushes.Black:Brushes.White,1.25);
                     dc.DrawText(text,new Point(x,y));
-                    dc.DrawImage(shot,new Rect(x,y+24,228,32));
+                    dc.DrawImage(shot,new Rect(x,y+24,cap.CardWidth,cap.CardHeight));
                 }
                 var pixels=Checks.Draw(cap,1.25);
                 if(n>=0){
-                    int blueLeft=pixels[(285*3+30)*4],blueRight=pixels[(285*3+230)*4];
+                    int leftX=(int)(stride*0.12), rightX=(int)(stride*0.84);
+                    int blueLeft=pixels[(stride*3+leftX)*4],blueRight=pixels[(stride*3+rightX)*4];
                     Checks.Check((n==0?blueLeft>220:blueLeft<60) && (n==3?blueRight<60:blueRight>220),
                         "orange fill and pale remainder "+n);
                 }
@@ -692,20 +910,21 @@ partial class Pulse {
                     Checks.Check(pixels.SequenceEqual(Checks.Draw(cap,1.25)),"minimal reduced motion");
                     cap.bandBottom=true;
                     var mirror=Checks.Draw(cap,1.25);
-                    Checks.Check(pixels[403]>0 && mirror[403]==0 && mirror[(285*39+100)*4+3]>0 &&
-                        pixels.Skip(285*8*4).All(b=>b==0),"top and bottom edge transparency");
+                    Checks.Check(pixels[403]>0 && mirror[403]==0 && mirror[(stride*(hPx-1)+100)*4+3]>0 &&
+                        pixels.Skip(stride*8*4).All(b=>b==0),"top and bottom edge transparency");
                     cap.bandBottom=false;
                     cap.appearance.Motion=true;
                     cap.tick=1.6;
                     var animated=Checks.Draw(cap,1.25);
-                    Checks.Check(Enumerable.Range(0,animated.Length).All(i=>i/4%285<191 || animated[i]==pixels[i]),
+                    int twoThirds=(int)Math.Ceiling(stride*2.0/3.0)+1;
+                    Checks.Check(Enumerable.Range(0,animated.Length).All(i=>i/4%stride<twoThirds || animated[i]==pixels[i]),
                         "minimal highlight stays inside two thirds");
                     cap.appearance.Motion=false;
                 }
                 row++;
             }
         }
-        var image=new RenderTargetBitmap(800,360,120,120,PixelFormats.Pbgra32);
+        var image=new RenderTargetBitmap(850,360,120,120,PixelFormats.Pbgra32);
         image.Render(sheet);
         SaveAppearanceImage(image,"edge-125");
     }

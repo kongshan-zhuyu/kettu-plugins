@@ -68,6 +68,10 @@ sealed partial class SessionRecord {
         }
     }
     public bool HasPlan {get{return !Ended && plan!=null && plan.total>0 && plan.done>=0 && plan.done<plan.total;}}
+    internal bool HasAnyPlan {get{return !Ended && plan!=null && plan.total>0 && plan.done>=0 && plan.done<=plan.total;}}
+    internal bool IsBotSession {
+        get{return !String.IsNullOrEmpty(botId) || origin=="bot_main" || origin=="bot_work";}
+    }
     // Capture a known model family and bounded version, never an arbitrary deployment suffix.
     static readonly System.Text.RegularExpressions.Regex PublicModel=new System.Text.RegularExpressions.Regex(
         @"\A(?<base>gpt-(?:6\.2-sol|(?:4o|[456](?:\.[0-9])?)(?:-astra)?)|o[134]|" +
@@ -152,16 +156,20 @@ sealed class ToastNotice {
 static class UiFonts {
     static readonly HashSet<string> Installed=new HashSet<string>(
         Fonts.SystemFontFamilies.Select(f=>f.Source),StringComparer.OrdinalIgnoreCase);
+    internal static readonly bool HasSegoeVar=Installed.Contains("Segoe UI Variable Text");
     internal static readonly bool HasNoto=Installed.Contains("Noto Sans SC");
     internal static readonly FontFamily UiFamily=new FontFamily(
-        (Installed.Contains("Segoe UI Variable Text")?"Segoe UI Variable Text, ":"")+
-        (HasNoto?"Noto Sans SC, ":"")+"Microsoft YaHei UI, Segoe UI");
+        (HasSegoeVar?"Segoe UI Variable Text, ":"")+"Segoe UI, Microsoft YaHei UI"+
+        (HasNoto?", Noto Sans SC":""));
     internal static readonly FontFamily MonoFamily=new FontFamily(
         (Installed.Contains("Cascadia Mono")?"Cascadia Mono, ":Installed.Contains("Cascadia Code")?"Cascadia Code, ":"")+"Consolas");
-    internal static readonly FontWeight MediumWeight=HasNoto?FontWeights.Medium:FontWeights.Normal;
+    internal static readonly FontWeight MediumWeight=HasSegoeVar || HasNoto?FontWeights.Medium:FontWeights.SemiBold;
     internal static readonly Typeface Regular=new Typeface(UiFamily,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal);
     internal static readonly Typeface Medium=new Typeface(UiFamily,FontStyles.Normal,MediumWeight,FontStretches.Normal);
+    internal static readonly Typeface SemiBold=new Typeface(UiFamily,FontStyles.Normal,FontWeights.SemiBold,FontStretches.Normal);
+    internal static readonly Typeface Bold=new Typeface(UiFamily,FontStyles.Normal,FontWeights.Bold,FontStretches.Normal);
     internal static readonly Typeface Mono=new Typeface(MonoFamily,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal);
+    internal static readonly Typeface MonoMedium=new Typeface(MonoFamily,FontStyles.Normal,MediumWeight,FontStretches.Normal);
 }
 
 partial class Capsule : FrameworkElement {
@@ -172,10 +180,15 @@ partial class Capsule : FrameworkElement {
     }
     public SessionRecord job;
     public SessionRecord[] others=new SessionRecord[0];
+    public SessionGroups groups;
+    public RecentDoneRecord[] recentDone=new RecentDoneRecord[0];
+    public ApprovalCard currentApproval;
     public PulseOptions options=new PulseOptions();
     public bool expanded, demo, notch, approvalOpen, explicitPinned, dwellActive;
     public bool ended {get{return job!=null && job.Ended;}}
     public int active, waiting, removed, approvalCount, toastQueued;
+    internal readonly HashSet<string> collapsedBots=new HashSet<string>(StringComparer.Ordinal);
+    internal bool doneExpanded, singleMetaExpanded;
     string selectedKey;
     internal string RowIdentity(int index){
         if(!expanded || approvalOpen || index<0 || index>=VisibleRowCount)return null;
@@ -199,17 +212,70 @@ partial class Capsule : FrameworkElement {
     public double tick;
     public long now;
 
-    internal const int Rail=16, Header=40, ApprovalHeader=42, Section=20, RowTwoLine=50, RowOneLine=32, MoreRowHeight=32, GrownHeight=76, CompactHeight=32, SingleCardHeight=78, MaxRows=6;
-    internal const double ExpandedWidth=408, GrownWidth=380, CompactWidth=228, ApprovalWidth=424, WaitBtnWidth=68;
+    // V27 size tier metrics (small / normal / large)
+    internal int SizeTier {
+        get{
+            if(options==null)return 1;
+            if(options.Size=="small")return 0;
+            if(options.Size=="large")return 2;
+            return 1;
+        }
+    }
+    internal double SizeScale {get{return SizeTier==0?0.92:SizeTier==2?1.08:1.0;}}
+    internal double CompactW {get{return SizeTier==0?232:SizeTier==2?280:252;}}
+    internal double CompactH {get{return SizeTier==0?28:SizeTier==2?36:32;}}
+    internal double ExpandedW {get{return SizeTier==0?364:SizeTier==2?420:396;}}
+    internal double Pad {get{return SizeTier==0?14:SizeTier==2?18:16;}}
+    internal double SlotW {get{return 24;}}
+    internal double SlotCx {get{return Pad+SlotW/2.0;}}
+    internal double TextX {get{return Pad+SlotW+10;}}
+    internal double RightX {get{return CardWidth-Pad;}}
+    internal double TitleSize {get{return SizeTier==0?12:SizeTier==2?14:13;}}
+    internal double SubSize {get{return SizeTier==0?10.5:SizeTier==2?12.5:11.5;}}
+
+    internal const int Rail=16, Header=40, ApprovalHeader=44, Section=20, RowTwoLine=52, RowOneLine=34, MoreRowHeight=32, GrownHeight=76, CompactHeight=32, SingleCardHeight=100, MaxRows=6;
+    internal const double ExpandedWidth=396, GrownWidth=380, CompactWidth=252, ApprovalWidth=396, WaitBtnWidth=62;
+
     public bool IsGrown {get{return !expanded && !approvalOpen && activeToast!=null && (revealToast || (appearance.Mode!=PulseMode.Minimal && activeToast.Kind!="done" && activeToast.Kind!="ended"));}}
     public int TotalRows {get{return job==null || job.state=="idle"?0:1+others.Length;}}
     public int VisibleRowCount {get{return Math.Min(MaxRows,TotalRows);}}
     public int OverflowCount {get{return Math.Max(0,TotalRows-MaxRows);}}
-    public bool CompactRows {get{return TotalRows>=5;}}
-    public bool IsSingleExpanded {get{return expanded && !approvalOpen && !demo && TotalRows==1 && approvalCount==0;}}
+    public bool CompactRows {get{return !HasStructuredGroups && TotalRows>=5;}}
+
+    internal bool HasActiveBotGroup(BotGroup g){
+        if(g==null || g.Bot==null)return false;
+        if(g.Main!=null && g.Main.Active)return true;
+        return g.Children.Any(c=>c.Active);
+    }
+    internal bool HasStructuredGroups {
+        get{return !demo && groups!=null && groups.Bots!=null && groups.Bots.Any(HasActiveBotGroup);}
+    }
+    internal RecentDoneRecord[] DoneItems {
+        get{return recentDone!=null && recentDone.Length>0?recentDone:new RecentDoneRecord[0];}
+    }
+    internal int ActiveGroupSessionCount {
+        get{
+            if(!HasStructuredGroups)return TotalRows;
+            int n=0;
+            foreach(var g in groups.Bots){
+                if(!HasActiveBotGroup(g))continue;
+                int ch=g.Children.Count(c=>c.Active);
+                n+=ch>0?ch:(g.Main!=null && g.Main.Active?1:0);
+            }
+            n+=groups.Independent.Count(s=>s.Active);
+            return n;
+        }
+    }
+    public bool IsSingleExpanded {
+        get{
+            if(!expanded || approvalOpen || demo || approvalCount>0)return false;
+            if(HasStructuredGroups)return ActiveGroupSessionCount==1 && DoneItems.Length==0 && waiting==0;
+            return TotalRows==1 && DoneItems.Length==0;
+        }
+    }
     public bool ShowGroups {
         get{
-            if(VisibleRowCount<=1)return false;
+            if(HasStructuredGroups || VisibleRowCount<=1)return false;
             string first=Group(Row(0));
             for(int i=1;i<VisibleRowCount;i++)
                 if(Group(Row(i))!=first)return true;
@@ -235,6 +301,26 @@ partial class Capsule : FrameworkElement {
         if(title==null)return Identity(entry);
         return entry.Number==0?title:"#"+entry.Number+"  "+title;
     }
+    internal string CleanTitleOrAgent(SessionRecord entry){
+        string title=TitlesVisible?SessionTitles.Clean(entry.title):null;
+        if(!String.IsNullOrEmpty(title))return title;
+        return Identity(entry);
+    }
+    internal string BotDisplayName(BotInfo bot,int index){
+        if(!TitlesVisible)return index<=0?"Bot":"Bot "+(index+1);
+        string name=bot==null?null:SessionTitles.Clean(bot.name);
+        return String.IsNullOrEmpty(name)?"Bot":name;
+    }
+    internal string BotNameForSession(SessionRecord entry){
+        if(entry==null || groups==null || groups.Bots==null)return null;
+        for(int i=0;i<groups.Bots.Length;i++){
+            var g=groups.Bots[i];
+            if(g.Main==entry || g.Children.Contains(entry) ||
+                (!String.IsNullOrEmpty(entry.botId) && g.Bot!=null && g.Bot.id==entry.botId))
+                return BotDisplayName(g.Bot,i);
+        }
+        return null;
+    }
     internal string Subtitle(SessionRecord entry){
         if(!expanded || !TitlesVisible)return null;
         if(options.ShowPlan && entry.plan!=null && TotalRows==1){
@@ -255,20 +341,98 @@ partial class Capsule : FrameworkElement {
             default:return raw;
         }
     }
+    internal bool ToggleBotCollapse(string botId){
+        if(String.IsNullOrEmpty(botId))return false;
+        if(!collapsedBots.Add(botId))collapsedBots.Remove(botId);
+        return true;
+    }
+
+    // Dynamic layout model for V27 Multi-Session & Single-Session hit testing
+    sealed class LayoutItem {
+        internal string Kind; // "bot_header", "bot_child", "solo", "done_toggle", "more"
+        internal Rect Bounds;
+        internal Rect ActionRect;
+        internal string BotId;
+        internal SessionRecord Session;
+        internal int FlatIndex=-1;
+        internal bool Waiting;
+    }
+    readonly List<LayoutItem> lastItems=new List<LayoutItem>();
+    Rect lastCollapseRect=Rect.Empty, lastApprovalSummaryRect=Rect.Empty, lastSingleMetaBtnRect=Rect.Empty, lastDoneToggleRect=Rect.Empty;
+
+    double MeasureStructuredMultiHeight(){
+        double y=Header+4;
+        if(!String.IsNullOrEmpty(inlineWhisperText))y+=30;
+        int botCount=0;
+        if(groups!=null && groups.Bots!=null){
+            foreach(var g in groups.Bots){
+                if(!HasActiveBotGroup(g))continue;
+                if(botCount>0)y+=6;
+                botCount++;
+                y+=44; // bot header
+                bool folded=collapsedBots.Contains(g.Bot.id);
+                var kids=OrderedBotChildren(g,folded);
+                if(kids.Count>0){
+                    y+=2;
+                    for(int i=0;i<kids.Count;i++){
+                        y+=kids[i].IsWaiting?54:46;
+                        if(i<kids.Count-1)y+=5;
+                    }
+                    y+=6;
+                }
+            }
+        }
+        var solos=groups!=null?groups.Independent.Where(s=>s.Active).ToList():new List<SessionRecord>();
+        if(solos.Count>0){
+            if(botCount>0)y+=4;
+            for(int i=0;i<solos.Count;i++){
+                y+=50;
+                if(i<solos.Count-1)y+=4;
+            }
+        }
+        var done=DoneItems;
+        if(done.Length>0){
+            y+=10; // divider spacing
+            y+=36; // summary row
+            if(doneExpanded){
+                int count=Math.Min(6,done.Length);
+                int rows=(count+1)/2;
+                y+=6+rows*42+(rows-1)*6+4;
+            }
+        }
+        return y+10;
+    }
+    List<SessionRecord> OrderedBotChildren(BotGroup g,bool folded){
+        var list=new List<SessionRecord>();
+        foreach(var c in g.Children){
+            if(!c.Active)continue;
+            if(!folded || c.IsWaiting)list.Add(c);
+        }
+        return list.OrderByDescending(c=>c.IsWaiting).ToList();
+    }
+    double MeasureSingleHeight(){
+        double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
+        double h=wy+84; // top bar + step row + bottom pad
+        if(singleMetaExpanded)h+=34;
+        if(options.ShowPlan && job!=null && job.HasAnyPlan && !(job.NeedsAuthorization && !demo))h+=14;
+        return h;
+    }
+
     public double CardWidth {
         get{
-            if(approvalOpen)return ApprovalWidth;
-            if(!expanded)return IsGrown?GrownWidth:CompactWidth;
-            return ExpandedWidth;
+            if(approvalOpen)return ExpandedW;
+            if(!expanded)return IsGrown?GrownWidth:CompactW;
+            return ExpandedW;
         }
     }
     public double CardHeight {
         get{
-            if(!expanded && !approvalOpen)return IsGrown?GrownHeight:CompactHeight;
+            if(!expanded && !approvalOpen)return IsGrown?GrownHeight:CompactH;
             if(approvalOpen)return ApprovalHeader+Math.Max(70,approvalDrawerHeight);
+            if(IsSingleExpanded)return MeasureSingleHeight();
+            if(HasStructuredGroups)return MeasureStructuredMultiHeight();
             double whisperH=String.IsNullOrEmpty(inlineWhisperText)?0:30;
-            if(IsSingleExpanded)return SingleCardHeight+whisperH;
-            if(TotalRows==0)return Header+52;
+            if(TotalRows==0 && DoneItems.Length==0)return Header+52;
             int sections=0;
             if(ShowGroups){
                 sections=1;
@@ -277,103 +441,161 @@ partial class Capsule : FrameworkElement {
             }
             double rowH=CompactRows?RowOneLine:RowTwoLine;
             double moreH=OverflowCount>0?MoreRowHeight+4:0;
-            return Header+whisperH+sections*Section+VisibleRowCount*rowH+moreH+10;
+            double doneH=0;
+            if(DoneItems.Length>0){
+                doneH=10+36;
+                if(doneExpanded){
+                    int count=Math.Min(6,DoneItems.Length);
+                    int rows=(count+1)/2;
+                    doneH+=6+rows*42+(rows-1)*6+4;
+                }
+            }
+            return Header+whisperH+sections*Section+VisibleRowCount*rowH+moreH+doneH+10;
         }
     }
     internal bool ShowApprovalTrigger {get{return (expanded || approvalOpen) && !demo && approvalCount>0;}}
     internal bool ShowHeaderTools {get{return false;}}
-    internal bool ShowOverflowFooter {get{return expanded && !approvalOpen && OverflowCount>0;}}
+    internal bool ShowOverflowFooter {get{return expanded && !approvalOpen && !HasStructuredGroups && OverflowCount>0;}}
+
+    internal Rect CollapseButtonRect {
+        get{
+            if(!expanded || approvalOpen)return Rect.Empty;
+            if(IsSingleExpanded){
+                double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
+                return new Rect(RightX-44,wy+10,48,24);
+            }
+            return new Rect(RightX-44,(Header-24)/2.0,48,24);
+        }
+    }
     internal Rect OpenKettuRect {
         get{
             if(!expanded && !approvalOpen)return Rect.Empty;
-            if(IsSingleExpanded){
-                if(job!=null && job.NeedsAuthorization && !demo)return Rect.Empty;
-                double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
-                return new Rect(CardWidth-Rail-24,wy+42,24,24);
-            }
-            if(ShowOverflowFooter)return Rect.Empty;
-            double h=approvalOpen?ApprovalHeader:Header;
-            return new Rect(CardWidth-Rail-50,(h-24)/2,50,24);
+            if(IsSingleExpanded)return Rect.Empty;
+            return Rect.Empty;
         }
     }
-    internal Rect PinButtonRect {
-        get{return Rect.Empty;}
-    }
+    internal Rect PinButtonRect {get{return Rect.Empty;}}
     internal Rect ApprovalButtonRect {
         get{
-            if(!ShowApprovalTrigger)return Rect.Empty;
-            double h=approvalOpen?ApprovalHeader:Header;
-            string btnText=approvalOpen?"收起审批":"审批 "+approvalCount;
-            double bw=Math.Max(72,Math.Ceiling(Format(btnText,11.5,"FB8A55",true).Width)+34);
-            double rightEdge=OpenKettuRect.IsEmpty?CardWidth-Rail:OpenKettuRect.Left-8;
-            return new Rect(rightEdge-bw,(h-24)/2,bw,24);
+            if(!ShowApprovalTrigger || approvalOpen)return Rect.Empty;
+            if(!lastApprovalSummaryRect.IsEmpty)return lastApprovalSummaryRect;
+            return new Rect(Pad-4,(Header-24)/2.0,96,24);
         }
     }
-    public bool HitApprovalButton(Point pt){return ShowApprovalTrigger && ApprovalButtonRect.Contains(pt);}
+    internal Rect SingleMetaButtonRect {
+        get{
+            if(!IsSingleExpanded || (job!=null && job.NeedsAuthorization && !demo))return Rect.Empty;
+            double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
+            string label=singleMetaExpanded?"隐藏信息":"设备信息";
+            double bw=Math.Ceiling(Format(label,11,"9EA8B8",false).Width)+18;
+            return new Rect(RightX-bw,wy+42,bw,22);
+        }
+    }
+    public bool HitCollapseButton(Point pt){
+        if(!expanded || approvalOpen)return false;
+        var r=!lastCollapseRect.IsEmpty?lastCollapseRect:CollapseButtonRect;
+        return !r.IsEmpty && r.Contains(pt);
+    }
+    public bool HitApprovalButton(Point pt){
+        return expanded && !approvalOpen && !demo && approvalCount>0 && ApprovalButtonRect.Contains(pt);
+    }
     public bool HitPinButton(Point pt){return false;}
-    public bool HitOpenKettu(Point pt){return (expanded || approvalOpen) && !OpenKettuRect.IsEmpty && OpenKettuRect.Contains(pt);}
+    public bool HitOpenKettu(Point pt){return false;}
+    public bool HitSingleMetaButton(Point pt){
+        if(!IsSingleExpanded)return false;
+        var r=!lastSingleMetaBtnRect.IsEmpty?lastSingleMetaBtnRect:SingleMetaButtonRect;
+        return !r.IsEmpty && r.Contains(pt);
+    }
+    public bool HitDoneToggle(Point pt){
+        return expanded && !approvalOpen && !lastDoneToggleRect.IsEmpty && lastDoneToggleRect.Contains(pt);
+    }
+    public string HitBotHeader(Point pt){
+        if(!expanded || approvalOpen || !HasStructuredGroups)return null;
+        for(int i=0;i<lastItems.Count;i++){
+            var it=lastItems[i];
+            if(it.Kind=="bot_header" && it.Bounds.Contains(pt))return it.BotId;
+        }
+        return null;
+    }
+    public bool HitCompactCapsule(Point pt){
+        return !expanded && !approvalOpen && !MinimalBar && new Rect(0,0,CardWidth,CardHeight).Contains(pt);
+    }
+
     internal Rect RowRect(int index){
         if(!expanded || approvalOpen || index<0 || index>=VisibleRowCount)return Rect.Empty;
         double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
-        if(IsSingleExpanded)return index==0?new Rect(6,wy+6,CardWidth-12,SingleCardHeight-12):Rect.Empty;
+        if(IsSingleExpanded)return index==0?new Rect(Pad-8,wy+6,CardWidth-(Pad-8)*2,CardHeight-wy-12):Rect.Empty;
+        if(HasStructuredGroups){
+            for(int i=0;i<lastItems.Count;i++){
+                if(lastItems[i].FlatIndex==index)return lastItems[i].Bounds;
+            }
+            return Rect.Empty;
+        }
         double y=Header+wy+2;
         double rowH=CompactRows?RowOneLine:RowTwoLine;
-        bool groups=ShowGroups;
+        bool groupsFlag=ShowGroups;
         for(int i=0;i<=index;i++){
-            if(groups && (i==0 || Group(Row(i))!=Group(Row(i-1))))y+=Section;
-            if(i==index)return new Rect(10,y,CardWidth-20,rowH-2);
+            if(groupsFlag && (i==0 || Group(Row(i))!=Group(Row(i-1))))y+=Section;
+            if(i==index)return new Rect(Pad-8,y,CardWidth-(Pad-8)*2,rowH-2);
             y+=rowH;
         }
         return Rect.Empty;
     }
-    double RightMetaWidth(SessionRecord entry){
-        if(options.ShowPlan && entry.HasPlan){
-            string frac=entry.plan.done+"/"+entry.plan.total;
-            return Math.Ceiling(Format(frac,11,"CED8E9",false,true).Width)+26;
-        }
-        if(options.ShowDuration){
-            string dur=entry.ShortDuration(now);
-            if(!String.IsNullOrEmpty(dur))return Math.Ceiling(Format(dur,11,"A4AEC1",false,true).Width)+8;
-        }
-        return 0;
-    }
     internal Rect WaitActionRect(int index){
-        var row=RowRect(index);
-        if(row.IsEmpty || demo || !Row(index).NeedsAuthorization)return Rect.Empty;
-        var entry=Row(index);
-        if(IsSingleExpanded){
-            double cy=row.Top+19;
-            // Align cleanly left of the amber waiting halo dot (bottom duplicate arrow is removed).
-            double rightEdge=CardWidth-Rail-22;
-            return new Rect(rightEdge-WaitBtnWidth,cy-11,WaitBtnWidth,22);
+        if(HasStructuredGroups){
+            for(int i=0;i<lastItems.Count;i++){
+                if(lastItems[i].FlatIndex==index && !lastItems[i].ActionRect.IsEmpty)return lastItems[i].ActionRect;
+            }
+            return Rect.Empty;
         }
-        double cy2=CompactRows?row.Top+row.Height/2:row.Top+14;
-        // Align right of time + fixed 16px orange indicator slot so columns stay aligned.
-        double rx=CardWidth-Rail-24-RightMetaWidth(entry);
-        return new Rect(rx-WaitBtnWidth,cy2-11,WaitBtnWidth,22);
+        var row=RowRect(index);
+        if(row.IsEmpty || demo || index<0 || index>=VisibleRowCount)return Rect.Empty;
+        var entry=Row(index);
+        if(!entry.IsWaiting)return Rect.Empty;
+        if(IsSingleExpanded){
+            double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
+            return new Rect(RightX-WaitBtnWidth,wy+40,WaitBtnWidth,26);
+        }
+        double cy=row.Top+row.Height/2.0;
+        return new Rect(RightX-WaitBtnWidth,cy-13,WaitBtnWidth,26);
     }
     internal string WaitActionAt(Point pt){
+        if(!expanded || approvalOpen || demo)return null;
+        if(HasStructuredGroups){
+            for(int i=0;i<lastItems.Count;i++){
+                var it=lastItems[i];
+                if(!it.ActionRect.IsEmpty && it.ActionRect.Contains(pt) && it.Session!=null)
+                    return "wait:"+it.Session.Key;
+            }
+            return null;
+        }
         int index=HitRowIndex(pt);
-        if(!WaitActionRect(index).Contains(pt))return null;
-        // A row identifies the navigation target only. Never associate it with a command card.
+        if(index<0 || !WaitActionRect(index).Contains(pt))return null;
         return "wait:"+index+":"+Row(index).StateLabel+":"+RowIdentity(index);
     }
-    double DrawWaitAction(DrawingContext dc,int index,double right){
-        var r=WaitActionRect(index);
-        if(r.IsEmpty)return right;
-        bool hot=hoverPoint.HasValue && r.Contains(hoverPoint.Value);
-        dc.DrawRoundedRectangle(Ink(hot?"48FF903E":"24FF903E"),new Pen(Ink(hot?"B3FFAA64":"60FF903E"),.7),r,7,7);
-        var label=Format("去处理 ↗",11.5,hot?"FFE5CC":"FFC18B",true);
-        dc.DrawText(label,new Point(r.X+(r.Width-label.Width)/2,r.Y+(r.Height-label.Height)/2));
-        return r.Left-8;
-    }
     internal Rect MoreRowRect(){
-        if(!expanded || approvalOpen || OverflowCount<=0)return Rect.Empty;
+        if(!expanded || approvalOpen || HasStructuredGroups || OverflowCount<=0)return Rect.Empty;
         double y=CardHeight-MoreRowHeight-6;
-        return new Rect(10,y,CardWidth-20,MoreRowHeight);
+        if(DoneItems.Length>0){
+            double doneH=10+36;
+            if(doneExpanded){
+                int count=Math.Min(6,DoneItems.Length);
+                int rows=(count+1)/2;
+                doneH+=6+rows*42+(rows-1)*6+4;
+            }
+            y-=doneH;
+        }
+        return new Rect(Pad-8,y,CardWidth-(Pad-8)*2,MoreRowHeight);
     }
     public int HitRowIndex(Point pt){
         if(!expanded || approvalOpen)return -1;
+        if(HasStructuredGroups){
+            for(int i=0;i<lastItems.Count;i++){
+                var it=lastItems[i];
+                if((it.Kind=="bot_child" || it.Kind=="solo") && it.Bounds.Contains(pt))return it.FlatIndex;
+            }
+            return -1;
+        }
         for(int i=0;i<VisibleRowCount;i++)if(RowRect(i).Contains(pt))return i;
         return -1;
     }
@@ -391,18 +613,154 @@ partial class Capsule : FrameworkElement {
     }
     FormattedText Format(string text,double size,string hex,bool medium,bool mono=false){
         return new FormattedText(text??"",CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,
-            mono?UiFonts.Mono:(medium?UiFonts.Medium:UiFonts.Regular),size,Ink(hex),VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            mono?(medium?UiFonts.MonoMedium:UiFonts.Mono):(medium?UiFonts.Medium:UiFonts.Regular),
+            size,Ink(hex),VisualTreeHelper.GetDpi(this).PixelsPerDip);
+    }
+    FormattedText FormatBold(string text,double size,string hex){
+        return new FormattedText(text??"",CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,
+            UiFonts.Bold,size,Ink(hex),VisualTreeHelper.GetDpi(this).PixelsPerDip);
+    }
+    FormattedText FormatSemiBold(string text,double size,string hex){
+        return new FormattedText(text??"",CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,
+            UiFonts.SemiBold,size,Ink(hex),VisualTreeHelper.GetDpi(this).PixelsPerDip);
     }
     void Text(DrawingContext dc,string text,double x,double y,double size,string hex,double maxWidth,bool medium,bool mono=false){
         if(maxWidth<=4 || String.IsNullOrEmpty(text))return;
         var ft=Format(text,size,hex,medium,mono);
-        if(size==15 && medium)ft.SetFontWeight(FontWeights.SemiBold);
         ft.MaxTextWidth=maxWidth;ft.MaxLineCount=1;ft.Trimming=TextTrimming.CharacterEllipsis;
-        dc.DrawText(ft,new Point(x,y-ft.Height/2));
+        dc.DrawText(ft,new Point(x,y-ft.Height/2.0));
     }
     static void Box(DrawingContext dc,double x,double y,double w,double h,double r,string hex){
         dc.DrawRoundedRectangle(Ink(hex),null,new Rect(x,y,w,h),r,r);
     }
+
+    // V27 vector primitives
+    void DrawBotBadge(DrawingContext dc,double cx,double cy){
+        double bw=24,bh=16;
+        var rect=new Rect(cx-bw/2.0,cy-bh/2.0,bw,bh);
+        dc.DrawRoundedRectangle(Ink("24A7A0F0"),new Pen(Ink("52B9B1FA"),1.0),rect,4.5,4.5);
+        var ft=FormatBold("BOT",8.0,"DAD5FF");
+        dc.DrawText(ft,new Point(cx-ft.Width/2.0,cy-ft.Height/2.0-0.2));
+    }
+    static void DrawChevron(DrawingContext dc,double rightEdge,double cy,bool up,string hex,double w=8.0,double h=4.5){
+        double left=rightEdge-w;
+        double mid=left+w/2.0;
+        var g=new StreamGeometry();
+        using(var p=g.Open()){
+            if(up){
+                p.BeginFigure(new Point(left,cy+h/2.0),false,false);
+                p.LineTo(new Point(mid,cy-h/2.0),true,false);
+                p.LineTo(new Point(rightEdge,cy+h/2.0),true,false);
+            }else{
+                p.BeginFigure(new Point(left,cy-h/2.0),false,false);
+                p.LineTo(new Point(mid,cy+h/2.0),true,false);
+                p.LineTo(new Point(rightEdge,cy-h/2.0),true,false);
+            }
+        }
+        g.Freeze();
+        var pen=new Pen(Ink(hex),1.4){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};
+        dc.DrawGeometry(null,pen,g);
+    }
+    static void DrawLockIcon(DrawingContext dc,double cx,double cy,string hex){
+        var pen=new Pen(Ink(hex),1.25){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};
+        // shackle
+        var arc=new StreamGeometry();
+        using(var p=arc.Open()){
+            p.BeginFigure(new Point(cx-2.6,cy-1.0),false,false);
+            p.LineTo(new Point(cx-2.6,cy-3.0),true,false);
+            p.ArcTo(new Point(cx+2.6,cy-3.0),new Size(2.6,2.6),0,false,SweepDirection.Clockwise,true,false);
+            p.LineTo(new Point(cx+2.6,cy-1.0),true,false);
+        }
+        arc.Freeze();
+        dc.DrawGeometry(null,pen,arc);
+        // body
+        dc.DrawRoundedRectangle(Ink("249EA8B8"),pen,new Rect(cx-4.3,cy-1.0,8.6,6.4),1.8,1.8);
+    }
+    static void DrawShieldIcon(DrawingContext dc,double cx,double cy,string hex){
+        var g=new StreamGeometry();
+        using(var p=g.Open()){
+            p.BeginFigure(new Point(cx,cy-6.8),true,true);
+            p.LineTo(new Point(cx+5.6,cy-4.6),true,false);
+            p.LineTo(new Point(cx+5.6,cy+0.2),true,false);
+            p.QuadraticBezierTo(new Point(cx+5.2,cy+4.6),new Point(cx,cy+6.8),true,false);
+            p.QuadraticBezierTo(new Point(cx-5.2,cy+4.6),new Point(cx-5.6,cy+0.2),true,false);
+            p.LineTo(new Point(cx-5.6,cy-4.6),true,false);
+        }
+        g.Freeze();
+        dc.DrawGeometry(Ink("24F2BD83"),new Pen(Ink(hex),1.3){LineJoin=PenLineJoin.Round},g);
+        dc.DrawLine(new Pen(Ink(hex),1.3){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
+            new Point(cx,cy-2.4),new Point(cx,cy+0.9));
+        dc.DrawEllipse(Ink(hex),null,new Point(cx,cy+3.0),0.8,0.8);
+    }
+    static void DrawClockIcon(DrawingContext dc,double cx,double cy,string hex){
+        var pen=new Pen(Ink(hex),1.25){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
+        dc.DrawEllipse(null,pen,new Point(cx,cy),5.2,5.2);
+        dc.DrawLine(pen,new Point(cx,cy-2.6),new Point(cx,cy+0.2));
+        dc.DrawLine(pen,new Point(cx,cy+0.2),new Point(cx+2.2,cy+1.4));
+    }
+    void DrawBreathDot(DrawingContext dc,double cx,double cy,string hex,bool breathe){
+        if(breathe && Animate){
+            double wave=0.5+0.5*Math.Cos(tick*appearance.Speed*0.01*Math.PI*1.3);
+            var col=Ink(hex).Color;
+            var halo=new SolidColorBrush(Color.FromArgb((byte)Math.Round(24+36*wave),col.R,col.G,col.B));
+            dc.DrawEllipse(halo,null,new Point(cx,cy),4.4+1.2*wave,4.4+1.2*wave);
+        }
+        dc.DrawEllipse(Ink(hex),null,new Point(cx,cy),2.5,2.5);
+    }
+    // V26/V27 sleek 14x14 circular progress ring + bright/muted fraction (NO oval background!), right-aligned to rightEdge
+    double DrawV27PlanRing(DrawingContext dc,int done,int total,double rightEdge,double cy,string arcHex="78D8C6"){
+        var doneFt=Format(done.ToString(),12.0,"E6EDF5",true);
+        var denFt=Format("/"+total,12.0,"7F8A9C",false);
+        double denX=rightEdge-denFt.Width;
+        double doneX=denX-doneFt.Width;
+        dc.DrawText(denFt,new Point(denX,cy-denFt.Height/2.0));
+        dc.DrawText(doneFt,new Point(doneX,cy-doneFt.Height/2.0));
+        double ringD=14.0;
+        double stroke=1.75;
+        double r=(ringD-stroke)/2.0; // 6.125
+        double cx=doneX-5.0-ringD/2.0;
+        dc.DrawEllipse(null,new Pen(Ink("26FFFFFF"),stroke),new Point(cx,cy),r,r);
+        double ratio=total>0?Math.Max(0,Math.Min(1,(double)done/total)):0;
+        if(ratio>=0.999){
+            dc.DrawEllipse(null,new Pen(Ink(arcHex),stroke),new Point(cx,cy),r,r);
+        }else if(ratio>0){
+            double angle=ratio*2.0*Math.PI;
+            var arc=new StreamGeometry();
+            using(var path=arc.Open()){
+                path.BeginFigure(new Point(cx,cy-r),false,false);
+                path.ArcTo(new Point(cx+r*Math.Sin(angle),cy-r*Math.Cos(angle)),new Size(r,r),
+                    0,ratio>0.5,SweepDirection.Clockwise,true,false);
+            }
+            arc.Freeze();
+            dc.DrawGeometry(null,new Pen(Ink(arcHex),stroke){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},arc);
+        }
+        return cx-ringD/2.0-8.0;
+    }
+    Rect DrawAmberPillButton(DrawingContext dc,string label,double rightEdge,double cy,bool hot){
+        double h=26.0;
+        var ft=FormatSemiBold(label,11.5,"261708");
+        double bw=Math.Max(WaitBtnWidth,Math.Ceiling(ft.Width)+20);
+        var rect=new Rect(rightEdge-bw,cy-h/2.0,bw,h);
+        dc.DrawRoundedRectangle(Ink(hot?"F8C688":"F5B971"),null,rect,8,8);
+        dc.DrawText(ft,new Point(rect.X+(rect.Width-ft.Width)/2.0,rect.Y+(rect.Height-ft.Height)/2.0));
+        return rect;
+    }
+    Rect DrawCollapseButton(DrawingContext dc,double rightEdge,double cy){
+        var ft=Format("收起",11.5,"9EA8B8",false);
+        double chevW=8.0,gap=4.0;
+        double totalW=ft.Width+gap+chevW;
+        var hit=new Rect(rightEdge-totalW-6,cy-12,totalW+12,24);
+        bool hot=hoverPoint.HasValue && hit.Contains(hoverPoint.Value);
+        if(hot){
+            dc.DrawRoundedRectangle(Ink("14FFFFFF"),null,hit,7,7);
+            ft=Format("收起",11.5,"EEF1F6",false);
+        }
+        double textX=rightEdge-totalW;
+        dc.DrawText(ft,new Point(textX,cy-ft.Height/2.0));
+        DrawChevron(dc,rightEdge,cy,true,hot?"EEF1F6":"9EA8B8",chevW,4.2);
+        return hit;
+    }
+
     static readonly Geometry Ears=Geometry.Parse("M0,1 L6,5 Q10,4 14,5 L20,1 L18,13 L10,20 L2,13 Z");
     static readonly Geometry Mask=Geometry.Parse("M2,9 Q7,9 10,15 Q13,9 18,9 L17,13 L10,19 L3,13 Z");
     static void Fox(DrawingContext dc,double x,double y,double size=17){
@@ -414,7 +772,11 @@ partial class Capsule : FrameworkElement {
         dc.Pop();dc.Pop();
     }
     internal double TargetRadius {
-        get{return expanded?(IsSingleExpanded?20:22):IsGrown?18:(notch?13:16);}
+        get{
+            if(expanded || approvalOpen)return 18.0;
+            if(IsGrown)return 16.0;
+            return notch?14.0:(CompactH/2.0);
+        }
     }
     internal bool canvasMode, morphing, morphBottom, morphExpanding;
     internal double morphCurW, morphCurH, morphCurR, morphTargetW, morphTargetH, morphGhostW, morphGhostH;
@@ -441,35 +803,30 @@ partial class Capsule : FrameworkElement {
         return shape;
     }
     void BackgroundShape(DrawingContext dc,double w,double h){
-        var rect=new Rect(.4,.4,Math.Max(1,w-.8),Math.Max(1,h-.8));
+        var rect=new Rect(.5,.5,Math.Max(1,w-1.0),Math.Max(1,h-1.0));
         DrawShell(dc,rect,TargetRadius);
     }
     void DrawShell(DrawingContext dc,Rect rect,double r){
-        var fill=Ink("000000");
-        string edgeHex=explicitPinned?"3CFFFFFF":dwellActive?"38FFFFFF":"1CFFFFFF";
-        var edge=new Pen(Ink(edgeHex),0.8);
+        // V27 dark translucent glass card: #F512141A (~rgba(18,20,26,0.96)), 1px inner stroke #1EFFFFFF
+        var fill=Ink("F512141A");
+        string edgeHex=explicitPinned?"38FFFFFF":dwellActive?"32FFFFFF":"1EFFFFFF";
+        var edge=new Pen(Ink(edgeHex),1.0);
         if(!notch || morphBottom){
             dc.DrawRoundedRectangle(fill,edge,rect,r,r);
             double rr=Math.Min(r,rect.Width/2.0);
-            if(rect.Width>rr*2+4)dc.DrawLine(new Pen(Ink("10FFFFFF"),1),new Point(rect.Left+rr,rect.Top+.6),new Point(rect.Right-rr,rect.Top+.6));
+            if(rect.Width>rr*2+8)dc.DrawLine(new Pen(Ink("0EFFFFFF"),0.8),new Point(rect.Left+rr+2,rect.Top+.8),new Point(rect.Right-rr-2,rect.Top+.8));
             return;
         }
         dc.DrawGeometry(fill,edge,ShellGeometry(rect,r));
     }
-    string DotHex(SessionRecord entry){
-        return entry.Ended?BandStart[(int)SignalFor(entry)]:entry.IsWaiting?"FF9C3E":entry.state=="idle"?"6E7687":"FF7E3E";
-    }
-    static string StateHex(SessionRecord entry){
-        return entry.Ended?"8E8E93":entry.IsWaiting?"FFB26B":entry.state=="idle"?"8E8E93":"C7C7CC";
-    }
-    // Completion notifications may describe a different session or an older turn.
-    // Keep the live snapshot authoritative until there are no active rows.
     internal bool LiveActivity {get{return job!=null && !job.Ended && job.state!="idle" &&
         (job.IsWaiting || active>0 || waiting>0);}}
     internal bool CompletionNotice {get{
         string kind=activeToast!=null?activeToast.Kind:inlineWhisperKind;
         return kind=="done" || kind=="ended";
     }}
+
+    // 15 AI brand vector icons (preserved verbatim)
     static Geometry FrozenGeo(string data){
         var g=Geometry.Parse(data);
         g.Freeze();
@@ -754,14 +1111,14 @@ partial class Capsule : FrameworkElement {
             default:return Ink("E5E7EB");
         }
     }
-    internal void DrawAgentMark(DrawingContext dc,SessionRecord entry,double cx,double cy,double size=15.0,bool halo=false){
+    internal void DrawAgentMark(DrawingContext dc,SessionRecord entry,double cx,double cy,double size=16.0,bool halo=false){
         string key=entry==null?"kettu":entry.AgentKey;
         if(key=="kettu"){
             if(halo){
                 double hs=size/20.0;
                 dc.PushTransform(new TranslateTransform(cx-size/2,cy-size/2));
                 dc.PushTransform(new ScaleTransform(hs,hs));
-                dc.DrawGeometry(Ink("000000"),new Pen(Ink("000000"),3.8){LineJoin=PenLineJoin.Round},Ears);
+                dc.DrawGeometry(Ink("12141A"),new Pen(Ink("12141A"),3.8){LineJoin=PenLineJoin.Round},Ears);
                 dc.Pop();dc.Pop();
             }
             Fox(dc,cx-size/2,cy-size/2,size);
@@ -770,7 +1127,7 @@ partial class Capsule : FrameworkElement {
         if(key=="unknown"){
             var tile=new Rect(cx-size/2,cy-size/2,size,size);
             double rad=Math.Round(size*0.28,1);
-            dc.DrawRoundedRectangle(Ink("232834"),new Pen(Ink(halo?"000000":"2CFFFFFF"),halo?1.8:0.7),tile,rad,rad);
+            dc.DrawRoundedRectangle(Ink("232834"),new Pen(Ink(halo?"12141A":"2CFFFFFF"),halo?1.8:0.7),tile,rad,rad);
             var initial=Format(entry.AgentInitial,Math.Max(8.5,size*0.64),"E5E7EB",true);
             dc.DrawText(initial,new Point(cx-initial.Width/2,cy-initial.Height/2));
             return;
@@ -780,7 +1137,7 @@ partial class Capsule : FrameworkElement {
         dc.PushTransform(new TranslateTransform(cx-size/2,cy-size/2));
         dc.PushTransform(new ScaleTransform(s,s));
         if(halo){
-            dc.DrawGeometry(Ink("000000"),new Pen(Ink("000000"),3.6/s){LineJoin=PenLineJoin.Round},geo);
+            dc.DrawGeometry(Ink("12141A"),new Pen(Ink("12141A"),3.6/s){LineJoin=PenLineJoin.Round},geo);
         }
         if(key=="antigravity"){
             DrawAntigravity(dc);
@@ -794,380 +1151,366 @@ partial class Capsule : FrameworkElement {
         }
         dc.Pop();dc.Pop();
     }
-    void Badge(DrawingContext dc,SessionRecord entry,double cx,double cy){
-        DrawAgentMark(dc,entry,cx,cy,15.5,false);
-    }
-    static readonly int[] RingPos={0,1,2,7,-1,3,6,5,4};
-    static readonly double[] TwinkleOff={0,0.53,0.21,0.78,0.37,0.91,0.12,0.66,0.45};
-    static readonly double[] TrailT={0,0.4,1.0}, TrailV={1.0,0.22,0.22};
-    static readonly double[] TwinkleT={0,0.15,0.3,1.0}, TwinkleV={0.22,1.0,0.22,0.22};
-    static readonly double[] SwapT={0,0.5,1.0}, SwapV={0.22,1.0,0.22};
-    static readonly double[] FillT={0,0.55,0.62,1.0}, FillV={1.0,1.0,0.22,0.22};
-    static readonly double[] SweepEdgeT={0,0.125,0.25,0.75,0.875,1.0}, SweepEdgeV={1.0,0.74,0.22,0.22,0.74,1.0};
-    static readonly double[] SweepMidT={0,0.125,0.25,0.375,0.5,0.625,0.75,0.875,1.0}, SweepMidV={0.22,0.36,1.0,0.36,0.22,0.36,1.0,0.36,0.22};
-    static double KeyVal(double[] times,double[] vals,double p,bool ease){
-        double u=p%1.0;if(u<0)u+=1.0;
-        for(int i=1;i<times.Length;i++){
-            if(u<=times[i]){
-                double span=times[i]-times[i-1];
-                double f=span>0?(u-times[i-1])/span:0;
-                if(ease)f=f*f*(3-2*f);
-                return vals[i-1]+(vals[i]-vals[i-1])*f;
-            }
-        }
-        return vals[vals.Length-1];
-    }
-    static string ResolveTurnPattern(PulseSignal signal,string phase){
-        if(phase=="think" || phase=="read" || phase=="search" || phase=="edit" || phase=="fetch" || phase=="compact" || phase=="write")return phase;
-        if(signal==PulseSignal.Thinking)return "think";
-        if(signal==PulseSignal.Reply)return "write";
-        return "chase";
-    }
-    static void DrawHaloDot(DrawingContext dc,double cx,double cy,string coreHex,string haloHex,double coreR,double haloR){
-        dc.DrawEllipse(Ink(haloHex),null,new Point(cx,cy),haloR,haloR);
-        dc.DrawEllipse(Ink(coreHex),null,new Point(cx,cy),coreR,coreR);
-    }
-    static void DrawDoneCheck(DrawingContext dc,double cx,double cy,double s){
-        dc.DrawEllipse(Ink("2E4FD18B"),new Pen(Ink("4FD18B"),1.15*s),new Point(cx,cy),5.4*s,5.4*s);
-        var g=new StreamGeometry();
-        using(var p=g.Open()){
-            p.BeginFigure(new Point(cx-2.4*s,cy+0.2*s),false,false);
-            p.LineTo(new Point(cx-0.6*s,cy+2.0*s),true,false);
-            p.LineTo(new Point(cx+2.6*s,cy-1.8*s),true,false);
-        }
-        g.Freeze();
-        dc.DrawGeometry(null,new Pen(Ink("4FD18B"),1.35*s){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round},g);
-    }
-    static void DrawWarnTriangle(DrawingContext dc,double cx,double cy,double s){
-        var g=new StreamGeometry();
-        using(var p=g.Open()){
-            p.BeginFigure(new Point(cx,cy-5.0*s),true,true);
-            p.LineTo(new Point(cx+5.2*s,cy+4.2*s),true,false);
-            p.LineTo(new Point(cx-5.2*s,cy+4.2*s),true,false);
-        }
-        g.Freeze();
-        dc.DrawGeometry(null,new Pen(Ink("F27C73"),1.2*s){LineJoin=PenLineJoin.Round},g);
-        dc.DrawLine(new Pen(Ink("F27C73"),1.2*s){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
-            new Point(cx,cy-1.8*s),new Point(cx,cy+1.2*s));
-        dc.DrawEllipse(Ink("F27C73"),null,new Point(cx,cy+2.8*s),0.75*s,0.75*s);
-    }
-    static SolidColorBrush OrangeAlpha(double opacity,bool hotHead){
-        if(opacity<0)opacity=0;else if(opacity>1)opacity=1;
-        if(hotHead)return new SolidColorBrush(Color.FromRgb(0xFF,0xAD,0x75));
-        return new SolidColorBrush(Color.FromArgb((byte)Math.Round(255*opacity),0xFF,0x7E,0x3E));
-    }
-    void Matrix(DrawingContext dc,double cx,double cy,PulseSignal signal,double scaleFactor=1.0,string phase=null){
-        // Non-running semantic signals (Mac SignalView style: NO 3x3 dot matrix!)
-        if(signal==PulseSignal.Waiting){
-            double pulse=Animate?0.84+0.18*(0.5+0.5*Math.Cos(tick*appearance.Speed*0.01*Math.PI)):1.0;
-            DrawHaloDot(dc,cx,cy,"FF9C3E","3DFF9C3E",3.3*scaleFactor,6.2*scaleFactor*pulse);
-            return;
-        }
-        if(signal==PulseSignal.Success){DrawDoneCheck(dc,cx,cy,scaleFactor);return;}
-        if(signal==PulseSignal.Error){DrawWarnTriangle(dc,cx,cy,scaleFactor);return;}
-        if(signal==PulseSignal.Neutral){dc.DrawEllipse(Ink("6E7687"),null,new Point(cx,cy),2.6*scaleFactor,2.6*scaleFactor);return;}
 
-        // Unified warm-orange 8-phase TurnDots for all running states.
-        string pat=ResolveTurnPattern(signal,phase);
-        double period=pat=="chase"?0.96:pat=="think"?2.0:pat=="read"?1.5:pat=="search"?1.6:
-            pat=="edit"?1.4:pat=="write"?1.8:1.2;
-        bool ease=pat=="think" || pat=="edit";
-        bool moving=Animate;
-        double loopPos=moving?((tick*appearance.Speed*0.01)/period)%1.0:(pat=="chase"?6.0/8.0:0.0);
-        double stepX=4.6*scaleFactor, stepY=4.4*scaleFactor;
-        for(int i=0;i<9;i++){
-            int gx=i%3, gy=i/3;
-            int x=gx-1, y=gy-1;
-            double[] kt=TrailT, kv=TrailV;
-            double at=0;
-            bool skip=false;
-            if(pat=="chase"){
-                int place=RingPos[i];
-                if(place<0)skip=true;
-                else at=place/8.0;
-            }else if(pat=="think"){
-                kt=TwinkleT;kv=TwinkleV;at=(1.0-TwinkleOff[i])%1.0;
-            }else if(pat=="read"){
-                at=(gy*1.2+gx*0.3)/3.6;
-            }else if(pat=="search"){
-                if(gx==1){kt=SweepMidT;kv=SweepMidV;at=0;}
-                else{kt=SweepEdgeT;kv=SweepEdgeV;at=gx/4.0;}
-            }else if(pat=="edit"){
-                kt=SwapT;kv=SwapV;at=((gx+gy)%2==1)?0.5:0.0;
-            }else if(pat=="fetch"){
-                double d=Math.Sqrt(x*x+y*y);
-                at=d/2.6;
-            }else if(pat=="compact"){
-                double d=Math.Sqrt(x*x+y*y);
-                at=(Math.Sqrt(2.0)-d)/2.6;
-            }else if(pat=="write"){
-                kt=FillT;kv=FillV;at=i*0.05;
-            }
-            double opacity=0.16;
-            bool hot=false;
-            if(!skip){
-                double start=(1.0-at)%1.0;
-                double ph=(start+loopPos)%1.0;
-                opacity=KeyVal(kt,kv,ph,ease);
-                if(pat=="chase" && ph<0.085)hot=true;
-            }
-            double r=(skip?0.95:(hot?1.45:1.12+0.26*opacity))*scaleFactor;
-            dc.DrawEllipse(OrangeAlpha(skip?0.16:opacity,hot),null,new Point(cx+x*stepX,cy+y*stepY),r,r);
+    static void DrawDoneCheck(DrawingContext dc,double cx,double cy,double s){
+        dc.DrawEllipse(Ink("264FD18B"),new Pen(Ink("52C48A"),1.15*s),new Point(cx,cy),6.2*s,6.2*s);
+        var g=new StreamGeometry();
+        using(var p=g.Open()){
+            p.BeginFigure(new Point(cx-2.7*s,cy+0.2*s),false,false);
+            p.LineTo(new Point(cx-0.6*s,cy+2.2*s),true,false);
+            p.LineTo(new Point(cx+3.0*s,cy-2.0*s),true,false);
         }
+        g.Freeze();
+        dc.DrawGeometry(null,new Pen(Ink("65D8A0"),1.35*s){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round},g);
     }
-    void DrawCompact(DrawingContext dc,double w){
-        double cy=CompactHeight/2.0;
+
+    // View 1: V27 Collapsed Capsule / Notch
+    void DrawCompact(DrawingContext dc,double w,double h){
+        double cy=h/2.0;
+        double padX=SizeTier==0?10:12;
         bool approval=!demo && approvalCount>0;
         bool notice=activeToast!=null && !LiveActivity && CompletionNotice && !approval;
-        bool wait=approval || job.IsWaiting || waiting>0;
-        int count=ended?removed:(int)Math.Min(3L,(long)active+waiting);
-        int layers=options.ShowSessions && !notice?Math.Min(3,Math.Max(1,count)):1;
-        // Shape-hugging stacked silhouettes when multiple concurrent sessions exist (max 3).
-        for(int i=layers-1;i>0;i--)
-            dc.DrawEllipse(Ink(i==1?"3E4656":"262B36"),new Pen(Ink("000000"),1.6),new Point(22+i*6.5,cy),7.2,7.2);
-        if(notice || job.state=="idle")Fox(dc,14,cy-8,16);
-        else DrawAgentMark(dc,job,22,cy,15.5,layers>1);
-        string label,metric=null;
-        if(approval){label="待审批";metric=approvalCount.ToString();}
-        else if(notice)label=activeToast.Kind=="done"?"本轮完成":"本轮已结束";
-        else if(wait){label=waiting>1 || !job.IsWaiting?"待处理":job.StateLabel;metric=Math.Max(1,waiting).ToString();}
-        else if(ended){label="本轮已结束";if(removed>1)metric=removed.ToString();}
-        else if(job.state=="idle")label="Kettu · 空闲";
-        else if(active>1){label="运行中";metric=active.ToString();}
-        else{
-            label=job.Agent+" · "+job.StateLabel;
-            if(options.ShowPlan && job.HasPlan)metric=job.plan.done+"/"+job.plan.total;
-        }
-        double left=38+6.5*(layers-1),right=w-42;
-        bool showCompactRing=!approval && !notice && !wait && !ended && active<=1 && options.ShowPlan && job.HasPlan;
-        if(showCompactRing){
-            double afterRing=DrawPlan(dc,job,right,cy);
-            if(right-afterRing>right-left-48){
-                var pct=Format(Math.Floor(100.0*job.plan.done/job.plan.total)+"%",11.5,"B4C2D9",false,true);
-                right-=pct.Width+8;
-                dc.DrawText(pct,new Point(right+8-pct.Width,cy-pct.Height/2));
-            }else{
-                right=afterRing;
-            }
-        }else if(metric!=null){
-            var number=Format(metric,11.5,wait?"FFBE6B":"B4C2D9",false,true);
-            if(number.Width>right-left-68 && job.HasPlan && !wait && active<=1)
-                number=Format(Math.Floor(100.0*job.plan.done/job.plan.total)+"%",11.5,"B4C2D9",false,true);
-            right-=number.Width;
-            dc.DrawText(number,new Point(right,cy-number.Height/2));
+        int todoCount=approval?Math.Max(approvalCount,waiting):waiting;
+        int runCount=ended?0:active;
+        bool idle=job==null || job.state=="idle";
+        bool privacyMode=!TitlesVisible && !demo && !idle && !notice;
+
+        // Right meta (.capMeta) drawn right-to-left so left title never overlaps
+        double right=w-padX;
+        bool hotCap=hoverPoint.HasValue && new Rect(0,0,w,h).Contains(hoverPoint.Value);
+        // Far-right lightweight expand chevron v (#75FFFFFF, hover #DCFFFFFF)
+        DrawChevron(dc,right,cy,false,hotCap?"DCFFFFFF":"75FFFFFF",7.5,4.0);
+        right-=14;
+
+        if(notice){
+            var nFt=Format(activeToast.Kind=="done"?"完成":"结束",11.5,"78D8C6",true);
+            right-=nFt.Width;
+            dc.DrawText(nFt,new Point(right,cy-nFt.Height/2.0));
             right-=8;
+        }else if(ended && todoCount==0 && runCount==0){
+            var eFt=Format((removed>1?removed+" ":"")+"已完成",11.5,"78D8C6",true);
+            right-=eFt.Width;
+            dc.DrawText(eFt,new Point(right,cy-eFt.Height/2.0));
+            right-=8;
+        }else if(!idle){
+            bool showSoloPlan=todoCount==0 && runCount<=1 && options.ShowPlan && job!=null && job.HasPlan;
+            if(showSoloPlan){
+                right=DrawV27PlanRing(dc,job.plan.done,job.plan.total,right,cy);
+            }else{
+                if(runCount>0){
+                    var runFt=Format(runCount+" 运行",SizeTier==0?11.0:11.5,"78D8C6",true);
+                    right-=runFt.Width;
+                    dc.DrawText(runFt,new Point(right,cy-runFt.Height/2.0));
+                    if(todoCount==0){
+                        right-=6.5;
+                        DrawBreathDot(dc,right,cy,"78D8C6",true);
+                        right-=8;
+                    }else{
+                        right-=7;
+                    }
+                }
+                if(todoCount>0 && runCount>0){
+                    // Crisp 1x11px vertical divider #29FFFFFF
+                    dc.DrawRectangle(Ink("29FFFFFF"),null,new Rect(right-0.5,cy-5.5,1.0,11.0));
+                    right-=7;
+                }
+                if(todoCount>0){
+                    var todoFt=Format(todoCount+" 待办",SizeTier==0?11.0:11.5,"F2BD83",true);
+                    right-=todoFt.Width;
+                    dc.DrawText(todoFt,new Point(right,cy-todoFt.Height/2.0));
+                    right-=7;
+                    DrawBreathDot(dc,right,cy,"F2BD83",false);
+                    right-=8;
+                }
+            }
         }
-        if(Format(label,12,"FFFFFF",true).Width>right-left && !wait && !notice && !ended)label=job.StateLabel;
-        Text(dc,label,left,cy,12,wait?"FFD29B":"F4F6FA",right-left,true);
-        Matrix(dc,w-21,cy,wait?PulseSignal.Waiting:Signal,1.0,wait || notice || ended?null:job.phase);
+
+        // Left lead (.capLead): focus icon/BOT badge + clean soft white #EEF1F6 name
+        double left=padX;
+        string focusText;
+        if(privacyMode){
+            DrawLockIcon(dc,left+7,cy,"9EA8B8");
+            left+=20;
+            focusText="隐私模式";
+        }else if(notice || idle){
+            Fox(dc,left,cy-8,16);
+            left+=22;
+            focusText=notice?(activeToast.Kind=="done"?"本轮完成":"本轮已结束"):"Kettu · 空闲";
+        }else if(ended){
+            DrawDoneCheck(dc,left+8,cy,1.0);
+            left+=22;
+            string doneTitle=TitlesVisible && job!=null?SessionTitles.Clean(job.title):null;
+            focusText=String.IsNullOrEmpty(doneTitle)?"近期已完成":doneTitle;
+        }else{
+            // Determine whether focus is a Bot group or an independent session
+            BotGroup focusBot=null;
+            int focusBotIdx=-1;
+            if(HasStructuredGroups){
+                for(int i=0;i<groups.Bots.Length;i++){
+                    var g=groups.Bots[i];
+                    if(!HasActiveBotGroup(g))continue;
+                    if(focusBot==null || g.Children.Any(c=>c.IsWaiting) || (g.Main!=null && g.Main.IsWaiting)){
+                        focusBot=g;focusBotIdx=i;
+                        if(g.Children.Any(c=>c.IsWaiting) || (g.Main!=null && g.Main.IsWaiting))break;
+                    }
+                }
+            }
+            if(focusBot!=null || (job!=null && job.IsBotSession)){
+                DrawBotBadge(dc,left+12,cy);
+                left+=31;
+                focusText=focusBot!=null?BotDisplayName(focusBot.Bot,focusBotIdx):(BotNameForSession(job)??CleanTitleOrAgent(job));
+            }else{
+                DrawAgentMark(dc,job,left+8,cy,16,false);
+                left+=22;
+                focusText=CleanTitleOrAgent(job);
+            }
+        }
+        double avail=Math.Max(20,right-left);
+        Text(dc,focusText,left,cy,SizeTier==0?11.5:12.5,"EEF1F6",avail,true);
     }
+
+    // Toast grown card (kept crisp in V27 palette)
     void DrawGrown(DrawingContext dc,double w){
         var n=activeToast;
-        string fg=n.Kind=="error"?"FF8A80":n.Kind=="limit"?"FFCB6B":n.Kind=="done"?"6CE0A0":"B0B8C7";
-        string bg=n.Kind=="error"?"26FF6B63":n.Kind=="limit"?"24FFBC57":n.Kind=="done"?"2242D392":"1EFFFFFF";
-        string rim=n.Kind=="error"?"48FF6B63":n.Kind=="limit"?"48FFBC57":n.Kind=="done"?"4442D392":"28FFFFFF";
+        string fg=n.Kind=="error"?"FCA5A5":n.Kind=="limit"?"F2BD83":n.Kind=="done"?"78D8C6":"9EA8B8";
+        string bg=n.Kind=="error"?"26F87171":n.Kind=="limit"?"24F5B971":n.Kind=="done"?"2278D8C6":"1AFFFFFF";
+        string rim=n.Kind=="error"?"48F87171":n.Kind=="limit"?"48F5B971":n.Kind=="done"?"4478D8C6":"24FFFFFF";
         string tag=n.Kind=="error"?"执行出错":n.Kind=="limit"?"额度预警":n.Kind=="done"?"本轮完成":"本轮结束";
-        Fox(dc,Rail,12.5,15);
+        Fox(dc,Pad,12.5,15);
         var tagFt=Format(tag,11,fg,true);
-        var pillRect=new Rect(38,10.5,tagFt.Width+20,19);
+        var pillRect=new Rect(Pad+22,10.5,tagFt.Width+20,19);
         dc.DrawRoundedRectangle(Ink(bg),new Pen(Ink(rim),0.7),pillRect,9.5,9.5);
         Box(dc,pillRect.X+7,pillRect.Y+6.7,5.5,5.5,2.75,fg);
-        dc.DrawText(tagFt,new Point(pillRect.X+15,pillRect.Y+(pillRect.Height-tagFt.Height)/2));
-        double rx=w-Rail;
+        dc.DrawText(tagFt,new Point(pillRect.X+15,pillRect.Y+(pillRect.Height-tagFt.Height)/2.0));
+        double rx=w-Pad;
         if(n.Paused){
-            var pFt=Format("已暂停",10.5,"8E8E93",false);
+            var pFt=Format("已暂停",10.5,"8E97A8",false);
             rx-=pFt.Width;
-            dc.DrawText(pFt,new Point(rx,20-pFt.Height/2));
+            dc.DrawText(pFt,new Point(rx,20-pFt.Height/2.0));
             rx-=6;
         }
         if(toastQueued>0){
             string q="+"+toastQueued;
-            var qFt=Format(q,10.5,"C7C7CC",false,true);
+            var qFt=Format(q,10.5,"CBD5E1",false,true);
             double qW=qFt.Width+10;
             rx-=qW;
             Box(dc,rx,12,qW,16,8,"18FFFFFF");
-            dc.DrawText(qFt,new Point(rx+5,20-qFt.Height/2));
+            dc.DrawText(qFt,new Point(rx+5,20-qFt.Height/2.0));
         }
-        // Bottom 2 lines aligned cleanly to unified 16px rail (no internal countdown bar)
         string title=!TitlesVisible || String.IsNullOrEmpty(n.Title)?tag:n.Title;
-        double titleMax=w-Rail*2;
-        Text(dc,title,Rail,42,12.5,"F2F2F7",titleMax,true);
+        double titleMax=w-Pad*2;
+        Text(dc,title,Pad,42,12.5,"EEF1F6",titleMax,true);
         string body=LocalizeOutcome(TitlesVisible?n.Body:null,n.Kind);
-        if(!String.IsNullOrEmpty(body))Text(dc,body,Rail,60,11.5,"8E8E93",titleMax,false);
+        if(!String.IsNullOrEmpty(body))Text(dc,body,Pad,60,11.5,"9EA8B8",titleMax,false);
     }
-    double DrawChip(DrawingContext dc,string text,double x,double cy,string bg="14FFFFFF",string fg="9EA7B8"){
-        var ft=Format(text,10.5,fg,false);
-        double cw=ft.Width+10;
-        Box(dc,x,cy-8,cw,16,4.5,bg);
-        dc.DrawText(ft,new Point(x+5,cy-ft.Height/2));
-        return cw+5;
-    }
-    void DrawMetaChips(DrawingContext dc,SessionRecord entry,double x,double cy,double maxRight){
-        double cx=x;
-        string detail=Subtitle(entry);
-        if(!String.IsNullOrEmpty(detail)){
-            Text(dc,detail,cx,cy,11,"A4AEC1",maxRight-cx,false);
-            return;
+
+    string ComposeMetaLine(SessionRecord entry,bool includeDuration){
+        var parts=new List<string>();
+        if(TitlesVisible && !String.IsNullOrEmpty(entry.projectName)){
+            string proj=SessionTitles.Clean(entry.projectName);
+            if(!String.IsNullOrEmpty(proj))parts.Add(proj);
         }
         if(entry.Ended){
-            var outcome=LocalizeOutcome(entry.Completion.outcome,"ended");
-            if(!String.IsNullOrEmpty(outcome) && outcome!=entry.Completion.outcome)
-                cx+=DrawChip(dc,outcome,cx,cy,"14FFFFFF","9EA7B8");
+            string outcome=LocalizeOutcome(entry.Completion.outcome,"ended");
+            if(!String.IsNullOrEmpty(outcome))parts.Add(outcome);
         }
-        if(entry.AgentKey=="unknown" && VisibleTitle(entry)!=null && maxRight-cx>48){
-            cx+=DrawChip(dc,entry.Agent,cx,cy,"14FFFFFF","AEB6C4");
-        }
-        if(options.ShowSource && maxRight-cx>36){
-            cx+=DrawChip(dc,entry.Local?"本机":"远程",cx,cy,"12FFFFFF","96A0B2");
+        if(options.ShowSource){
+            string src=entry.Local?"本机":(!String.IsNullOrEmpty(entry.hostName) && TitlesVisible?SessionTitles.Clean(entry.hostName)??"远程":"远程");
+            parts.Add(src);
         }
         string model=options.ShowModel?entry.ModelLabel():null;
-        if(model!=null && maxRight-cx>48){
-            var mFt=Format(model,10.5,"8E97A8",false,true);
-            double mw=Math.Min(mFt.Width+10,maxRight-cx);
-            if(mw>=36){
-                Box(dc,cx,cy-8,mw,16,4.5,"0EFFFFFF");
-                Text(dc,model,cx+5,cy,10.5,"8E97A8",mw-10,false,true);
-            }
+        if(!String.IsNullOrEmpty(model))parts.Add(model);
+        if(includeDuration && options.ShowDuration){
+            string dur=entry.ShortDuration(now);
+            if(!String.IsNullOrEmpty(dur))parts.Add(dur);
         }
+        if(parts.Count==0)parts.Add(entry.StateLabel);
+        return String.Join(" · ",parts.ToArray());
     }
+
+    // View 3: Single Task Expanded (with Plan)
     void DrawSingleSession(DrawingContext dc,double w){
+        lastItems.Clear();
+        lastApprovalSummaryRect=Rect.Empty;
+        lastDoneToggleRect=Rect.Empty;
         double wy=0;
         if(!String.IsNullOrEmpty(inlineWhisperText)){
-            var wr=new Rect(12,6,w-24,24);
-            dc.DrawRoundedRectangle(Ink("0CFFFFFF"),new Pen(Ink("14FFFFFF"),0.6),wr,8,8);
-            string wd=inlineWhisperKind=="error"?"FF6B63":inlineWhisperKind=="limit"?"FFBC57":inlineWhisperKind=="done"?"42D392":"A0A7B6";
+            var wr=new Rect(Pad-4,6,w-(Pad-4)*2,24);
+            dc.DrawRoundedRectangle(Ink("0DFFFFFF"),new Pen(Ink("16FFFFFF"),0.8),wr,8,8);
+            string wd=inlineWhisperKind=="error"?"FCA5A5":inlineWhisperKind=="limit"?"F2BD83":inlineWhisperKind=="done"?"78D8C6":"9EA8B8";
             Box(dc,wr.X+9,wr.Y+9.2,5.5,5.5,2.8,wd);
-            Text(dc,inlineWhisperText,wr.X+20,wr.Y+12,11,"C7C7CC",wr.Width-28,false);
+            Text(dc,inlineWhisperText,wr.X+20,wr.Y+12,11,"CBD5E1",wr.Width-28,false);
             wy=30;
         }
         var entry=job;
         bool hasWaitBtn=entry.NeedsAuthorization && !demo;
-        double topY=wy+25,botY=wy+54;
-        RowSurface(dc,RowRect(0),entry,0);
-        DrawAgentMark(dc,entry,Rail+8,topY,16,false);
+        double topY=wy+22;
+        double stepY=wy+53;
+
+        // Top bar right: [done/total] + [收起 ^] aligned strictly to RightX
+        lastCollapseRect=DrawCollapseButton(dc,RightX,topY);
+        double topRight=lastCollapseRect.Left-10;
+        bool showPlan=options.ShowPlan && entry.HasAnyPlan && !hasWaitBtn;
+        if(showPlan){
+            var denFt=Format("/"+entry.plan.total,12.0,"7F8A9C",false);
+            var numFt=Format(entry.plan.done.ToString(),12.0,"E6EDF5",true);
+            double denX=topRight-denFt.Width;
+            double numX=denX-numFt.Width;
+            dc.DrawText(denFt,new Point(denX,topY-denFt.Height/2.0));
+            dc.DrawText(numFt,new Point(numX,topY-numFt.Height/2.0));
+            topRight=numX-10;
+        }
+
+        // Top bar left: BOT badge or 16x16 brand icon + task/Bot name (#EEF1F6)
+        double nameX;
+        if(entry.IsBotSession){
+            DrawBotBadge(dc,Pad+12,topY);
+            nameX=Pad+32;
+        }else{
+            DrawAgentMark(dc,entry,Pad+8,topY,16,false);
+            nameX=Pad+24;
+        }
+        string title=TitlesVisible?SessionTitles.Clean(entry.title):null;
+        if(String.IsNullOrEmpty(title))title=entry.IsBotSession?(BotNameForSession(entry)??Identity(entry)):Identity(entry);
+        Text(dc,title,nameX,topY,TitleSize,"EEF1F6",Math.Max(20,topRight-nameX),true);
+
+        // Main step row: 5px mint breathing dot + current step text + right ghost button (设备信息 / 隐藏信息)
+        double stepRight;
         if(hasWaitBtn){
-            double btnLeft=DrawWaitAction(dc,0,w-Rail-22);
-            DrawRowHeading(dc,entry,42,topY,btnLeft-42,true);
-            Matrix(dc,w-Rail-7,topY,PulseSignal.Waiting,0.92,null);
+            var btnR=DrawAmberPillButton(dc,"去处理",RightX,stepY,hoverPoint.HasValue && WaitActionRect(0).Contains(hoverPoint.Value));
+            lastSingleMetaBtnRect=Rect.Empty;
+            stepRight=btnR.Left-10;
+            DrawBreathDot(dc,Pad+2.5,stepY,"F2BD83",false);
         }else{
-            var stateFt=Format(entry.StateLabel,12.5,entry.IsWaiting?"FFB26B":"E3E7F2",false);
-            double stateX=w-Rail-stateFt.Width;
-            DrawRowHeading(dc,entry,42,topY,stateX-62,true);
-            if(!entry.Ended && entry.state!="idle")
-                Matrix(dc,stateX-11,topY,SignalFor(entry),entry.IsWaiting?0.85:0.72,entry.IsWaiting?null:entry.phase);
-            else
-                Matrix(dc,stateX-11,topY,SignalFor(entry),0.78,null);
-            dc.DrawText(stateFt,new Point(stateX,topY-stateFt.Height/2));
+            string metaLabel=singleMetaExpanded?"隐藏信息":"设备信息";
+            var mFt=Format(metaLabel,11.0,"9EA8B8",false);
+            double bw=Math.Ceiling(mFt.Width)+18;
+            var btnRect=new Rect(RightX-bw,stepY-11,bw,22);
+            bool hotBtn=hoverPoint.HasValue && btnRect.Contains(hoverPoint.Value);
+            dc.DrawRoundedRectangle(Ink(hotBtn?"1CFFFFFF":"0EFFFFFF"),new Pen(Ink(hotBtn?"32FFFFFF":"1EFFFFFF"),1.0),btnRect,7,7);
+            if(hotBtn)mFt=Format(metaLabel,11.0,"EEF1F6",false);
+            dc.DrawText(mFt,new Point(btnRect.X+(btnRect.Width-mFt.Width)/2.0,btnRect.Y+(btnRect.Height-mFt.Height)/2.0));
+            lastSingleMetaBtnRect=btnRect;
+            stepRight=btnRect.Left-10;
+            DrawBreathDot(dc,Pad+2.5,stepY,"78D8C6",!entry.Ended && entry.state!="idle");
+        }
+        string stepText=Subtitle(entry);
+        if(String.IsNullOrEmpty(stepText))stepText=entry.StateLabel;
+        Text(dc,stepText,Pad+13,stepY,SubSize+0.5,hasWaitBtn?"EBB474":"D7DEE9",Math.Max(20,stepRight-(Pad+13)),false);
+
+        double curY=wy+72;
+        // Expandable meta strip (本机 · 模型 · 状态 · 耗时)
+        if(singleMetaExpanded){
+            var strip=new Rect(Pad,curY,RightX-Pad,26);
+            dc.DrawRoundedRectangle(Ink("0DFFFFFF"),new Pen(Ink("14FFFFFF"),1.0),strip,8,8);
+            var metaParts=new List<string>();
+            if(options.ShowSource)metaParts.Add(entry.Local?"本机":"远程");
+            string mod=options.ShowModel?entry.ModelLabel():null;
+            if(!String.IsNullOrEmpty(mod))metaParts.Add(mod);
+            metaParts.Add(entry.StateLabel);
+            if(options.ShowDuration){
+                string dur=entry.ShortDuration(now);
+                if(!String.IsNullOrEmpty(dur))metaParts.Add(dur);
+            }
+            Text(dc,String.Join("  ·  ",metaParts.ToArray()),strip.X+10,strip.Y+strip.Height/2.0,11.0,"9EA8B8",strip.Width-20,false);
+            curY+=34;
         }
 
-        // Bottom line strictly aligned to x=42 (no duplicate ↗ when "去处理 ↗" is shown)
-        bool showOpenArrow=ShowSingleTools && !OpenKettuRect.IsEmpty;
-        double right=showOpenArrow?OpenKettuRect.Left-8:w-Rail;
-        double afterPlan=DrawPlan(dc,entry,right,botY);
-        if(afterPlan==right && options.ShowDuration){
-            string dur=entry.ShortDuration(now);
-            if(!String.IsNullOrEmpty(dur)){
-                var dFt=Format(dur,11,hasWaitBtn?"FFBE78":"9EA7B8",false,true);
-                right-=dFt.Width;
-                dc.DrawText(dFt,new Point(right,botY-dFt.Height/2));
-                right-=10;
+        // Bottom segmented rounded progress bar (ONLY when HasAnyPlan && ShowPlan)
+        if(showPlan){
+            double barY=curY+4;
+            double barH=3.5, gap=4.0;
+            int totalSegs=Math.Min(entry.plan.total,16);
+            double totalW=RightX-Pad;
+            double segW=(totalW-gap*(totalSegs-1))/totalSegs;
+            int doneSegs=entry.plan.total<=16?entry.plan.done:(int)Math.Floor((double)entry.plan.done/entry.plan.total*totalSegs);
+            int curSeg;
+            if(entry.plan.current.HasValue && entry.plan.current.Value>=1 && entry.plan.current.Value<=entry.plan.total){
+                curSeg=entry.plan.total<=16?entry.plan.current.Value-1:(int)Math.Min(totalSegs-1,Math.Floor((double)(entry.plan.current.Value-1)/entry.plan.total*totalSegs));
+            }else{
+                curSeg=Math.Min(totalSegs-1,doneSegs);
             }
-        }else{
-            right=afterPlan;
+            bool allDone=entry.plan.done>=entry.plan.total;
+            for(int i=0;i<totalSegs;i++){
+                double sx=Pad+i*(segW+gap);
+                string hex=i<doneSegs?"66CCB9":(!allDone && i==curSeg?"92F0DE":"1CFFFFFF");
+                dc.DrawRoundedRectangle(Ink(hex),null,new Rect(sx,barY,Math.Max(2,segW),barH),1.75,1.75);
+            }
         }
-        DrawMetaChips(dc,entry,42,botY,right-4);
-        if(!showOpenArrow)return;
-        var open=OpenKettuRect;
-        bool hot=hoverPoint.HasValue && open.Contains(hoverPoint.Value);
-        if(hot)Box(dc,open.X,open.Y,open.Width,open.Height,7,"18FFFFFF");
-        var pen=new Pen(Ink(hot?"FFFFFF":"9EA7B8"),1.4){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
-        var arrow=new Point(open.X+16.5,open.Y+7.5);
-        dc.DrawLine(pen,new Point(arrow.X-9,arrow.Y+9),arrow);
-        dc.DrawLine(pen,new Point(arrow.X-8,arrow.Y),arrow);
-        dc.DrawLine(pen,new Point(arrow.X,arrow.Y+8),arrow);
     }
+
+    // Approval header (View 4 Top Bar) & Multi-session header (View 2 Top Bar)
     void DrawHeader(DrawingContext dc,double w){
-        double h=approvalOpen?ApprovalHeader:Header;
-        double cy=h/2.0;
-        if(demo || approvalOpen || TotalRows==0 || job==null)Fox(dc,Rail,cy-8,16);
-        else DrawAgentMark(dc,job,Rail+8,cy,15.5,false);
+        if(approvalOpen){
+            double cy=ApprovalHeader/2.0;
+            DrawShieldIcon(dc,Pad+7,cy,"F2BD83");
+            var titleFt=Format("命令审批",TitleSize,"EEF1F6",true);
+            double tx=Pad+20;
+            dc.DrawText(titleFt,new Point(tx,cy-titleFt.Height/2.0));
+            tx+=titleFt.Width+8;
+            // Soft micro-tag (Shell / tool)
+            string toolRaw=currentApproval!=null && !String.IsNullOrEmpty(currentApproval.tool)?currentApproval.tool:"Shell";
+            string toolLabel=toolRaw.Equals("shell",StringComparison.OrdinalIgnoreCase)?"Shell":toolRaw;
+            var tagFt=Format(toolLabel,10.5,"CBD5E1",false);
+            var tagRect=new Rect(tx,cy-9.0,tagFt.Width+12,18.0);
+            dc.DrawRoundedRectangle(Ink("14FFFFFF"),new Pen(Ink("1FFFFFFF"),1.0),tagRect,5,5);
+            dc.DrawText(tagFt,new Point(tagRect.X+6,cy-tagFt.Height/2.0));
+            if(approvalCount>1){
+                tx=tagRect.Right+6;
+                var cntFt=Format("1/"+approvalCount,10.5,"9EA8B8",false,true);
+                dc.DrawText(cntFt,new Point(tx,cy-cntFt.Height/2.0));
+            }
+            // Right: Clock icon + countdown 剩余 MM:SS (#F2B46D)
+            if(currentApproval!=null){
+                long rem=Math.Max(0,(currentApproval.expiresAt-NativeStdio.NowMs+999)/1000);
+                string cdText=String.Format("剩余 {0:D2}:{1:D2}",rem/60,rem%60);
+                var cdFt=Format(cdText,11.5,"F2B46D",true,true);
+                double cdX=RightX-cdFt.Width;
+                dc.DrawText(cdFt,new Point(cdX,cy-cdFt.Height/2.0));
+                DrawClockIcon(dc,cdX-10,cy,"F2B46D");
+            }
+            dc.DrawLine(new Pen(Ink("12FFFFFF"),1.0),new Point(Pad,ApprovalHeader-0.5),new Point(RightX,ApprovalHeader-0.5));
+            return;
+        }
 
-        double leftUsed=Rail+22;
+        // View 2 Multi-Session Top Bar
+        double h=Header;
+        double mcy=h/2.0;
+        lastCollapseRect=DrawCollapseButton(dc,RightX,mcy);
+
+        double lx=Pad;
+        int todoCount=Math.Max(approvalCount,waiting);
+        lastApprovalSummaryRect=Rect.Empty;
         if(demo){
-            Text(dc,"模拟演示",40,cy,12.5,"F2F2F7",120,true);
-            leftUsed=104;
-        }else if(approvalOpen){
-            Text(dc,"审批确认",40,cy,12.5,"F2F2F7",120,true);
-            leftUsed=104;
-        }else if(TotalRows==0){
-            Text(dc,"Kettu Pulse",40,cy,12.5,"F2F2F7",120,true);
-            leftUsed=124;
+            Text(dc,"模拟演示",lx,mcy,12.0,"EEF1F6",160,true);
+        }else if(todoCount>0){
+            double startX=lx;
+            DrawBreathDot(dc,lx+2.5,mcy,"F2BD83",false);
+            lx+=10;
+            var todoFt=Format(todoCount+" 待审批",12.0,"F2BD83",true);
+            dc.DrawText(todoFt,new Point(lx,mcy-todoFt.Height/2.0));
+            lx+=todoFt.Width;
+            lastApprovalSummaryRect=new Rect(startX-4,mcy-12,lx-startX+8,24);
+            if(active>0){
+                lx+=6;
+                var sepFt=Format("·",12.0,"64748B",false);
+                dc.DrawText(sepFt,new Point(lx,mcy-sepFt.Height/2.0));
+                lx+=sepFt.Width+6;
+                var runFt=Format(active+" 运行中",12.0,"9AA4B5",false);
+                dc.DrawText(runFt,new Point(lx,mcy-runFt.Height/2.0));
+            }
+        }else if(active>0){
+            DrawBreathDot(dc,lx+2.5,mcy,"78D8C6",true);
+            lx+=10;
+            var runFt=Format(active+" 运行中",12.0,"9AA4B5",true);
+            dc.DrawText(runFt,new Point(lx,mcy-runFt.Height/2.0));
+        }else if(DoneItems.Length>0){
+            Text(dc,"近期已完成",lx,mcy,12.0,"9AA4B5",160,true);
         }else{
-            Matrix(dc,44,cy,Signal,0.78,job!=null && !job.IsWaiting && !job.Ended?job.phase:null);
-            leftUsed=60;
+            Text(dc,"Kettu Pulse",lx,mcy,12.0,"EEF1F6",160,true);
         }
+    }
 
-        double cursor=w-Rail;
-        // Quiet borderless "Kettu ↗" link (omitted when overflow footer already shows "全部 ↗")
-        var openR=OpenKettuRect;
-        if(!openR.IsEmpty){
-            bool hoverOpen=hoverPoint.HasValue && openR.Contains(hoverPoint.Value);
-            if(hoverOpen)Box(dc,openR.X,openR.Y,openR.Width,openR.Height,7,"18FFFFFF");
-            Text(dc,"Kettu ↗",openR.X+5,openR.Y+openR.Height/2,11.5,hoverOpen?"F2F2F7":"8E8E93",44,false);
-            cursor=openR.Left-8;
-        }
-        // Interactive orange approval trigger when real approvals exist
-        if(ShowApprovalTrigger){
-            var btn=ApprovalButtonRect;
-            bool hoverApp=hoverPoint.HasValue && btn.Contains(hoverPoint.Value);
-            dc.DrawRoundedRectangle(Ink(hoverApp?"38FA6E28":"24FA6E28"),new Pen(Ink(hoverApp?"78FB8A55":"50FB8A55"),0.8),btn,12,12);
-            Box(dc,btn.X+8,btn.Y+btn.Height/2-2.6,5.2,5.2,2.6,"FA6E28");
-            string btnText=approvalOpen?"收起审批":"审批 "+approvalCount;
-            Text(dc,btnText,btn.X+17,btn.Y+btn.Height/2,11.5,"FB8A55",btn.Width-30,true);
-            Text(dc,approvalOpen?"▴":"▾",btn.Right-13,btn.Y+btn.Height/2,9.5,"FB8A55",11,false);
-            cursor=btn.Left-8;
-        }
-        if(!approvalOpen && !demo && TotalRows>0){
-            var pills=new List<Tuple<string,string,string,string>>();
-            if(waiting>0)pills.Add(Tuple.Create(waiting+" 待处理","28FA8C3A","50FA8C3A","FFC285"));
-            if(active>0)pills.Add(Tuple.Create(active+" 在跑","1E2028","1AFFFFFF","E5E7EB"));
-            // Select up to 2 highest-priority pills, then draw right-to-left in reverse so reading order stays highest-first.
-            var picked=new List<Tuple<string,string,string,string,double>>();
-            double avail=cursor-leftUsed-4;
-            for(int i=0;i<pills.Count && picked.Count<2;i++){
-                var p=pills[i];
-                var ft=Format(p.Item1,11,p.Item4,true);
-                double pw=Math.Ceiling(ft.Width)+14;
-                if(pw+(picked.Count>0?6:0)>avail)continue;
-                picked.Add(Tuple.Create(p.Item1,p.Item2,p.Item3,p.Item4,pw));
-                avail-=pw+(picked.Count>1?6:0);
-            }
-            for(int i=picked.Count-1;i>=0;i--){
-                var p=picked[i];
-                var ft=Format(p.Item1,11,p.Item4,true);
-                cursor-=p.Item5;
-                var pr=new Rect(cursor,cy-9.5,p.Item5,19);
-                dc.DrawRoundedRectangle(Ink(p.Item2),new Pen(Ink(p.Item3),0.7),pr,9.5,9.5);
-                dc.DrawText(ft,new Point(pr.X+(pr.Width-ft.Width)/2,cy-ft.Height/2));
-                cursor-=6;
-            }
-        }
-    }
-    void DrawRowHeading(DrawingContext dc,SessionRecord entry,double x,double y,double maxWidth,bool single=false){
-        string full=Heading(entry);
-        if(full.StartsWith("#") && full.Contains("  ")){
-            int sep=full.IndexOf("  ",StringComparison.Ordinal);
-            string num=full.Substring(0,sep);
-            string rest=full.Substring(sep+2);
-            var nFt=Format(num,single?13:11.5,single?"8E97A8":"686870",false,true);
-            if(nFt.Width+20<maxWidth){
-                dc.DrawText(nFt,new Point(x,y-nFt.Height/2));
-                Text(dc,rest,x+nFt.Width+5,y,single?14.5:12.5,single?"FAFBFF":"F2F2F7",maxWidth-nFt.Width-5,true);
-                return;
-            }
-        }
-        Text(dc,full,x,y,single?14.5:12.5,single?"FAFBFF":"F2F2F7",maxWidth,true);
-    }
     int hotRow=-1;
     double hotSince;
     internal void UpdateHoverRow(Point? pt){
@@ -1175,117 +1518,322 @@ partial class Capsule : FrameworkElement {
         int hit=expanded && !approvalOpen && pt.HasValue?HitRowIndex(pt.Value):-1;
         if(hit!=hotRow){hotRow=hit;hotSince=tick;}
     }
-    void RowSurface(DrawingContext dc,Rect rect,SessionRecord entry,int index){
-        bool selected=index==selectedIndex;
-        if(selected){
-            dc.DrawRoundedRectangle(Ink("245B9AFF"),new Pen(Ink("735B9AFF"),0.8),rect,10,10);
-        }else if(entry.IsWaiting){
-            dc.DrawRoundedRectangle(Ink("1CFF903E"),new Pen(Ink("4DFF903E"),0.7),rect,10,10);
-        }else if(index==0){
-            dc.DrawRoundedRectangle(Ink("151518"),new Pen(Ink("18FFFFFF"),0.6),rect,10,10);
+
+    // Bottom collapsible Completed section (shared by structured and flat multi-session views)
+    void DrawCompletedSection(DrawingContext dc,double w,ref double y){
+        var done=DoneItems;
+        if(done.Length==0){lastDoneToggleRect=Rect.Empty;return;}
+        y+=4;
+        dc.DrawLine(new Pen(Ink("12FFFFFF"),1.0),new Point(Pad,y),new Point(RightX,y));
+        y+=6;
+        double rowH=34;
+        double cy=y+rowH/2.0;
+        var hitRect=new Rect(Pad-8,y,CardWidth-(Pad-8)*2,rowH);
+        lastDoneToggleRect=hitRect;
+        bool hot=hoverPoint.HasValue && hitRect.Contains(hoverPoint.Value);
+        if(hot)dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,hitRect,8,8);
+
+        // Left 24px slot aligned with Bot & independent sessions
+        DrawDoneCheck(dc,SlotCx,cy,1.0);
+
+        // Summary text at TextX
+        string prefix="近期";
+        if(TitlesVisible){
+            string firstBot=done.Select(d=>SessionTitles.Clean(d.botName)).FirstOrDefault(s=>!String.IsNullOrEmpty(s));
+            if(!String.IsNullOrEmpty(firstBot))prefix=firstBot;
         }
-        if(hotRow==index && !selected){
-            double t=Animate?Math.Max(0,Math.Min(1,(tick-hotSince)/.095)):1;
-            dc.PushOpacity(1-.72*Math.Pow(1-t,3));
-            dc.DrawRoundedRectangle(Ink("17171B"),null,rect,10,10);
-            dc.Pop();
-        }
-    }
-    double DrawPlan(DrawingContext dc,SessionRecord entry,double right,double cy){
-        if(!options.ShowPlan || !entry.HasPlan)return right;
-        double ratio=(double)entry.plan.done/entry.plan.total;
-        string tint=entry.IsWaiting?"FFBC57":"42D392";
-        var ft=Format(entry.plan.done+"/"+entry.plan.total,11,"CED8E9",false,true);
-        right-=ft.Width;
-        dc.DrawText(ft,new Point(right,cy-ft.Height/2));
-        double cx=right-11;
-        dc.DrawEllipse(null,new Pen(Ink("2E3544"),1.8),new Point(cx,cy),5.5,5.5);
-        if(ratio>0){
-            double angle=ratio*2*Math.PI;
-            var arc=new StreamGeometry();
-            using(var path=arc.Open()){
-                path.BeginFigure(new Point(cx,cy-5.5),false,false);
-                path.ArcTo(new Point(cx+5.5*Math.Sin(angle),cy-5.5*Math.Cos(angle)),new Size(5.5,5.5),
-                    0,ratio>.5,SweepDirection.Clockwise,true,false);
+        string label=prefix+" · "+done.Length+" 项已完成";
+        // Right toggle: 查看 v / 折叠 ^ strictly aligned to RightX
+        string toggleText=doneExpanded?"折叠":"查看";
+        var tFt=Format(toggleText,11.5,hot?"EEF1F6":"9EA8B8",false);
+        double chevW=8.0,gap=4.0;
+        double rightStart=RightX-chevW-gap-tFt.Width;
+        dc.DrawText(tFt,new Point(rightStart,cy-tFt.Height/2.0));
+        DrawChevron(dc,RightX,cy,doneExpanded,hot?"EEF1F6":"9EA8B8",chevW,4.2);
+
+        Text(dc,label,TextX,cy,SubSize+0.5,"9EA8B8",Math.Max(20,rightStart-TextX-8),false);
+        y+=rowH;
+
+        if(doneExpanded){
+            y+=6;
+            int count=Math.Min(6,done.Length);
+            double colGap=8.0;
+            double colW=(RightX-Pad-colGap)/2.0;
+            double cellH=42.0;
+            for(int i=0;i<count;i++){
+                int col=i%2, row=i/2;
+                double cx=Pad+col*(colW+colGap);
+                double ry=y+row*(cellH+6);
+                var cell=new Rect(cx,ry,colW,cellH);
+                dc.DrawRoundedRectangle(Ink("0CFFFFFF"),new Pen(Ink("14FFFFFF"),1.0),cell,8,8);
+                var rec=done[i];
+                string itemTitle=TitlesVisible?SessionTitles.Clean(rec.title):null;
+                if(String.IsNullOrEmpty(itemTitle))itemTitle="任务 #"+(i+1);
+                string outcome=LocalizeOutcome(rec.outcome,"done");
+                if(String.IsNullOrEmpty(outcome))outcome="已完成";
+                string dotHex=rec.outcome=="error"?"FCA5A5":"78D8C6";
+                dc.DrawEllipse(Ink(dotHex),null,new Point(cx+10,ry+14),2.3,2.3);
+                Text(dc,itemTitle,cx+18,ry+14,11.5,"DCE3EE",colW-24,true);
+                Text(dc,outcome,cx+18,ry+30,10.5,"7F8A9C",colW-24,false);
             }
-            arc.Freeze();
-            dc.DrawGeometry(null,new Pen(Ink(tint),1.8){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},arc);
+            int rows=(count+1)/2;
+            y+=rows*cellH+(rows-1)*6+4;
         }
-        return cx-14;
     }
+
+    // View 2 (Grouped): Bot groups + Independent sessions + Completed section
+    void DrawStructuredMulti(DrawingContext dc,double w){
+        lastItems.Clear();
+        double y=Header+4;
+        if(!String.IsNullOrEmpty(inlineWhisperText)){
+            var wr=new Rect(Pad-4,y,w-(Pad-4)*2,24);
+            dc.DrawRoundedRectangle(Ink("0DFFFFFF"),new Pen(Ink("16FFFFFF"),0.8),wr,8,8);
+            string wd=inlineWhisperKind=="error"?"FCA5A5":inlineWhisperKind=="limit"?"F2BD83":inlineWhisperKind=="done"?"78D8C6":"9EA8B8";
+            Box(dc,wr.X+9,wr.Y+9.2,5.5,5.5,2.8,wd);
+            Text(dc,inlineWhisperText,wr.X+20,wr.Y+12,11,"CBD5E1",wr.Width-28,false);
+            y+=30;
+        }
+
+        int botRendered=0;
+        int flatIdx=0;
+        if(groups!=null && groups.Bots!=null){
+            for(int bi=0;bi<groups.Bots.Length;bi++){
+                var g=groups.Bots[bi];
+                if(!HasActiveBotGroup(g))continue;
+                if(botRendered>0)y+=6;
+                botRendered++;
+                bool folded=collapsedBots.Contains(g.Bot.id);
+                int totalKids=g.Children.Count(c=>c.Active);
+                int waitKids=g.Children.Count(c=>c.Active && c.IsWaiting);
+                var kids=OrderedBotChildren(g,folded);
+
+                // Bot group header row (height 44)
+                var headerRect=new Rect(Pad-8,y,CardWidth-(Pad-8)*2,44);
+                bool hotHeader=hoverPoint.HasValue && headerRect.Contains(hoverPoint.Value);
+                if(hotHeader)dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,headerRect,10,10);
+                lastItems.Add(new LayoutItem{Kind="bot_header",Bounds=headerRect,BotId=g.Bot.id});
+
+                double hTopY=y+14, hSubY=y+31, hMidY=y+22;
+                DrawBotBadge(dc,SlotCx,hMidY);
+                // Pure fold chevron ^/v on right (#B7B2E8, NO text!), strictly aligned to RightX
+                DrawChevron(dc,RightX,hMidY,!folded,"B7B2E8",8.5,4.6);
+
+                string bName=BotDisplayName(g.Bot,bi);
+                Text(dc,bName,TextX,hTopY,TitleSize,"EEF1F6",Math.Max(20,RightX-18-TextX),true);
+                if(totalKids>0 && waitKids>0){
+                    string leadSub=String.Format("协调 {0} 项任务",totalKids);
+                    var leadFt=Format(leadSub,SubSize,"9EA8B8",false);
+                    var dotFt=Format("·",SubSize,"64748B",false);
+                    double sx=TextX;
+                    dc.DrawText(leadFt,new Point(sx,hSubY-leadFt.Height/2.0));
+                    sx+=leadFt.Width+5;
+                    dc.DrawText(dotFt,new Point(sx,hSubY-dotFt.Height/2.0));
+                    sx+=dotFt.Width+5;
+                    Text(dc,String.Format("{0} 项待审批",waitKids),sx,hSubY,SubSize,"EBB474",Math.Max(20,RightX-18-sx),false);
+                }else{
+                    string bSub=totalKids>0?String.Format("协调 {0} 项任务",totalKids):(g.Main!=null?g.Main.StateLabel:"运行中");
+                    Text(dc,bSub,TextX,hSubY,SubSize,"9EA8B8",Math.Max(20,RightX-18-TextX),false);
+                }
+
+                double badgeBottom=hMidY+10;
+                y+=44;
+
+                if(kids.Count>0){
+                    y+=2;
+                    double childCardLeft=SlotCx+12;
+                    double childIconCx=childCardLeft+16;
+                    double childTextX=childCardLeft+32;
+                    double lastChildMidY=y;
+                    for(int ci=0;ci<kids.Count;ci++){
+                        var child=kids[ci];
+                        bool isWait=child.IsWaiting;
+                        double ch=isWait?54:46;
+                        // Card spans childCardLeft .. RightX+8 so inner button/text right edge hits EXACTLY RightX!
+                        var cRect=new Rect(childCardLeft,y,RightX+8-childCardLeft,ch);
+                        bool hotChild=hoverPoint.HasValue && cRect.Contains(hoverPoint.Value);
+                        double cMidY=y+ch/2.0;
+                        lastChildMidY=cMidY;
+
+                        if(isWait){
+                            dc.DrawRoundedRectangle(Ink(hotChild?"1EF59E0B":"14F59E0B"),new Pen(Ink("29F5B971"),1.0),cRect,10,10);
+                        }else if(hotChild){
+                            dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,cRect,10,10);
+                        }
+
+                        DrawAgentMark(dc,child,childIconCx,cMidY,16,false);
+
+                        Rect actRect=Rect.Empty;
+                        double textRight;
+                        if(isWait){
+                            bool hotBtn=hoverPoint.HasValue && new Rect(RightX-WaitBtnWidth,cMidY-13,WaitBtnWidth,26).Contains(hoverPoint.Value);
+                            actRect=DrawAmberPillButton(dc,"去处理",RightX,cMidY,hotBtn);
+                            textRight=actRect.Left-10;
+                        }else{
+                            var runFt=Format("运行中",SubSize,"78D8C6",true);
+                            double rx=RightX-runFt.Width;
+                            dc.DrawText(runFt,new Point(rx,cMidY-runFt.Height/2.0));
+                            DrawBreathDot(dc,rx-7.5,cMidY,"78D8C6",true);
+                            textRight=rx-18;
+                        }
+
+                        string cTitle=CleanTitleOrAgent(child);
+                        string cSub=isWait
+                            ?(TitlesVisible && !String.IsNullOrEmpty(SessionTitles.Clean(child.projectName))
+                                ?SessionTitles.Clean(child.projectName)+" · "+child.StateLabel
+                                :child.StateLabel)
+                            :ComposeMetaLine(child,true);
+                        Text(dc,cTitle,childTextX,y+ch*0.33,TitleSize-0.3,"EEF1F6",Math.Max(20,textRight-childTextX),true);
+                        Text(dc,cSub,childTextX,y+ch*0.69,SubSize,isWait?"EBB474":"9EA8B8",Math.Max(20,textRight-childTextX),false);
+
+                        lastItems.Add(new LayoutItem{
+                            Kind="bot_child",Bounds=cRect,ActionRect=actRect,Session=child,FlatIndex=flatIdx++,Waiting=isWait
+                        });
+                        y+=ch+(ci<kids.Count-1?5:0);
+                    }
+                    // Left淡紫引导竖线 (1.5px #47B9B1FA) precisely aligned to BOT badge center SlotCx
+                    dc.DrawLine(new Pen(Ink("47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
+                        new Point(SlotCx,badgeBottom),new Point(SlotCx,lastChildMidY));
+                    y+=6;
+                }
+            }
+        }
+
+        // Independent active sessions
+        var solos=groups!=null?groups.Independent.Where(s=>s.Active).ToList():new List<SessionRecord>();
+        if(solos.Count>0){
+            if(botRendered>0)y+=4;
+            for(int si=0;si<solos.Count;si++){
+                var s=solos[si];
+                double sh=50;
+                var sRect=new Rect(Pad-8,y,CardWidth-(Pad-8)*2,sh);
+                bool hot=hoverPoint.HasValue && sRect.Contains(hoverPoint.Value);
+                double midY=y+sh/2.0;
+                if(s.IsWaiting){
+                    dc.DrawRoundedRectangle(Ink(hot?"1EF59E0B":"14F59E0B"),new Pen(Ink("29F5B971"),1.0),sRect,10,10);
+                }else if(hot){
+                    dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,sRect,10,10);
+                }
+                // 24px icon slot aligned vertically with BOT badge & Completed check!
+                DrawAgentMark(dc,s,SlotCx,midY,16,false);
+
+                Rect actRect=Rect.Empty;
+                double textRight;
+                if(s.IsWaiting){
+                    bool hotBtn=hoverPoint.HasValue && new Rect(RightX-WaitBtnWidth,midY-13,WaitBtnWidth,26).Contains(hoverPoint.Value);
+                    actRect=DrawAmberPillButton(dc,"去处理",RightX,midY,hotBtn);
+                    textRight=actRect.Left-10;
+                }else if(options.ShowPlan && s.HasPlan){
+                    textRight=DrawV27PlanRing(dc,s.plan.done,s.plan.total,RightX,midY);
+                }else{
+                    var runFt=Format("运行中",SubSize,"78D8C6",true);
+                    double rx=RightX-runFt.Width;
+                    dc.DrawText(runFt,new Point(rx,midY-runFt.Height/2.0));
+                    DrawBreathDot(dc,rx-7.5,midY,"78D8C6",true);
+                    textRight=rx-18;
+                }
+
+                string sTitle=CleanTitleOrAgent(s);
+                string sSub=ComposeMetaLine(s,!(options.ShowPlan && s.HasPlan));
+                Text(dc,sTitle,TextX,y+sh*0.33,TitleSize,"EEF1F6",Math.Max(20,textRight-TextX),true);
+                Text(dc,sSub,TextX,y+sh*0.69,SubSize,s.IsWaiting?"EBB474":"9EA8B8",Math.Max(20,textRight-TextX),false);
+
+                lastItems.Add(new LayoutItem{
+                    Kind="solo",Bounds=sRect,ActionRect=actRect,Session=s,FlatIndex=flatIdx++,Waiting=s.IsWaiting
+                });
+                y+=sh+(si<solos.Count-1?4:0);
+            }
+        }
+
+        DrawCompletedSection(dc,w,ref y);
+    }
+
+    // View 2 (Flat fallback for direct independent lists & legacy unit tests)
     void DrawRow(DrawingContext dc,SessionRecord entry,int index,double y){
         var rect=RowRect(index);
-        RowSurface(dc,rect,entry,index);
-        double cy=rect.Top+rect.Height/2;
-        DrawAgentMark(dc,entry,Rail+8,CompactRows?cy:y+16,15.5,false);
-        double top=CompactRows?cy:y+15;
-        double right=CardWidth-Rail;
+        bool selected=index==selectedIndex;
+        bool hot=hotRow==index;
+        if(selected){
+            dc.DrawRoundedRectangle(Ink("245B9AFF"),new Pen(Ink("735B9AFF"),0.9),rect,10,10);
+        }else if(entry.IsWaiting){
+            dc.DrawRoundedRectangle(Ink(hot?"1EF59E0B":"14F59E0B"),new Pen(Ink("29F5B971"),1.0),rect,10,10);
+        }else if(hot){
+            dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,rect,10,10);
+        }
 
-        // Far-right fixed 16px signal slot (aligned across every row)
-        double sigCx=right-8;
-        bool running=!entry.Ended && !entry.IsWaiting && (entry.state=="running" || entry.state=="starting");
-        if(entry.IsWaiting)Matrix(dc,sigCx,top,PulseSignal.Waiting,0.85,null);
-        else if(running)Matrix(dc,sigCx,top,SignalFor(entry),0.72,entry.phase);
-        else if(index==selectedIndex)DrawHaloDot(dc,sigCx,top,"5B9AFF","385B9AFF",3.1,5.6);
-        else if(entry.Ended)Matrix(dc,sigCx,top,SignalFor(entry),0.72,null);
-        right-=24;
+        double cy=rect.Top+rect.Height/2.0;
+        // 24px icon slot aligned strictly to SlotCx
+        DrawAgentMark(dc,entry,SlotCx,cy,16,false);
 
+        double right=RightX;
+        double textRight;
+        bool running=!entry.Ended && !entry.IsWaiting && (entry.state=="running" || entry.state=="starting" || entry.doing);
         bool calm=!entry.IsWaiting && !running;
-        if(CompactRows && hotRow==index && calm && !entry.NeedsAuthorization){
-            var openFt=Format("打开 ↗",11,"E5E7EB",false);
+        if(CompactRows && hot && calm && !entry.NeedsAuthorization){
+            var openFt=Format("打开 ↗",11,"EEF1F6",false);
             right-=openFt.Width;
-            dc.DrawText(openFt,new Point(right,top-openFt.Height/2));
-            DrawRowHeading(dc,entry,42,top,right-50);
-            return;
-        }
-
-        // Mutually exclusive right slot: PlanRing+fraction OR ShortDuration
-        double afterPlan=DrawPlan(dc,entry,right,top);
-        if(afterPlan==right && options.ShowDuration){
-            string dur=entry.ShortDuration(now);
-            if(!String.IsNullOrEmpty(dur)){
-                var tFt=Format(dur,11,"96A0B2",false,true);
-                right-=tFt.Width;
-                dc.DrawText(tFt,new Point(right,top-tFt.Height/2));
-                right-=8;
-            }
+            dc.DrawText(openFt,new Point(right,cy-openFt.Height/2.0));
+            textRight=right-8;
+        }else if(entry.IsWaiting && !demo){
+            var wr=WaitActionRect(index);
+            bool hotBtn=hoverPoint.HasValue && wr.Contains(hoverPoint.Value);
+            DrawAmberPillButton(dc,"去处理",RightX,cy,hotBtn);
+            textRight=wr.Left-10;
+        }else if(options.ShowPlan && entry.HasPlan){
+            textRight=DrawV27PlanRing(dc,entry.plan.done,entry.plan.total,RightX,CompactRows?cy:y+17);
+        }else if(running){
+            var runFt=Format("运行中",SubSize,"78D8C6",true);
+            double rx=RightX-runFt.Width;
+            double rcy=CompactRows?cy:y+17;
+            dc.DrawText(runFt,new Point(rx,rcy-runFt.Height/2.0));
+            DrawBreathDot(dc,rx-7.5,rcy,"78D8C6",true);
+            textRight=rx-18;
+        }else if(entry.Ended){
+            string outText=LocalizeOutcome(entry.Completion.outcome,"ended");
+            var eFt=Format(String.IsNullOrEmpty(outText)?"已结束":outText,11,"7F8A9C",false);
+            double rx=RightX-eFt.Width;
+            dc.DrawText(eFt,new Point(rx,cy-eFt.Height/2.0));
+            textRight=rx-8;
         }else{
-            right=afterPlan;
+            textRight=RightX-4;
         }
 
-        // "去处理 ↗" sits cleanly to the left of aligned time & orange indicator!
-        if(entry.NeedsAuthorization && !demo){
-            right=DrawWaitAction(dc,index,right);
-        }
-
-        DrawRowHeading(dc,entry,42,top,right-48);
-        if(!CompactRows){
-            double bottom=y+35;
-            DrawMetaChips(dc,entry,42,bottom,CardWidth-Rail-24);
+        string title=Heading(entry);
+        if(CompactRows){
+            Text(dc,title,TextX,cy,TitleSize-0.5,"EEF1F6",Math.Max(20,textRight-TextX),true);
+        }else{
+            Text(dc,title,TextX,y+17,TitleSize,"EEF1F6",Math.Max(20,textRight-TextX),true);
+            string sub=Subtitle(entry);
+            if(String.IsNullOrEmpty(sub))sub=ComposeMetaLine(entry,true);
+            Text(dc,sub,TextX,y+36,SubSize,entry.IsWaiting?"EBB474":"9EA8B8",Math.Max(20,RightX-TextX),false);
         }
     }
     void DrawSessions(DrawingContext dc,double w,double h){
+        if(HasStructuredGroups){
+            DrawStructuredMulti(dc,w);
+            return;
+        }
+        lastItems.Clear();
         double y=Header+2;
         if(!String.IsNullOrEmpty(inlineWhisperText)){
-            var wr=new Rect(12,y,w-24,24);
-            dc.DrawRoundedRectangle(Ink("0CFFFFFF"),new Pen(Ink("14FFFFFF"),0.6),wr,8,8);
-            string wd=inlineWhisperKind=="error"?"FF6B63":inlineWhisperKind=="limit"?"FFBC57":inlineWhisperKind=="done"?"42D392":"A0A7B6";
+            var wr=new Rect(Pad-4,y,w-(Pad-4)*2,24);
+            dc.DrawRoundedRectangle(Ink("0DFFFFFF"),new Pen(Ink("16FFFFFF"),0.8),wr,8,8);
+            string wd=inlineWhisperKind=="error"?"FCA5A5":inlineWhisperKind=="limit"?"F2BD83":inlineWhisperKind=="done"?"78D8C6":"9EA8B8";
             Box(dc,wr.X+9,wr.Y+9.2,5.5,5.5,2.8,wd);
-            Text(dc,inlineWhisperText,wr.X+20,wr.Y+12,11,"C7C7CC",wr.Width-28,false);
+            Text(dc,inlineWhisperText,wr.X+20,wr.Y+12,11,"CBD5E1",wr.Width-28,false);
             y+=30;
         }
-        if(TotalRows==0){
-            Text(dc,"暂无活动会话",Rail,y+16,12.5,"C7C7CC",w-Rail*2,true);
-            Text(dc,"Kettu 在线空闲",Rail,y+34,11.5,"686870",w-Rail*2,false);
+        if(TotalRows==0 && DoneItems.Length==0){
+            Text(dc,"暂无活动会话",Pad,y+16,TitleSize,"CBD5E1",w-Pad*2,true);
+            Text(dc,"Kettu 在线空闲",Pad,y+35,SubSize,"7F8A9C",w-Pad*2,false);
             return;
         }
         double rowH=CompactRows?RowOneLine:RowTwoLine;
-        bool groups=ShowGroups;
+        bool groupsFlag=ShowGroups;
         for(int i=0;i<VisibleRowCount;i++){
             var entry=Row(i);
-            if(groups && (i==0 || Group(entry)!=Group(Row(i-1)))){
+            if(groupsFlag && (i==0 || Group(entry)!=Group(Row(i-1)))){
                 int grpCount=entry.Ended?removed:entry.IsWaiting?waiting:active;
-                Text(dc,Group(entry)+" "+grpCount,Rail,y+10,11,"7C8698",150,false);
+                Text(dc,Group(entry)+" "+grpCount,Pad,y+10,11,"7F8A9C",150,false);
                 y+=Section;
             }
             DrawRow(dc,entry,i,y);
@@ -1294,17 +1842,20 @@ partial class Capsule : FrameworkElement {
         if(OverflowCount>0){
             var mr=MoreRowRect();
             bool hm=hoverPoint.HasValue && mr.Contains(hoverPoint.Value);
-            if(hm)Box(dc,mr.X,mr.Y,mr.Width,mr.Height,8,"17171B");
-            Text(dc,"还有 "+OverflowCount+" 个活动会话",Rail,mr.Y+mr.Height/2,11.5,hm?"F2F2F7":"8E8E93",240,false);
-            var allFt=Format("全部 ↗",11.5,hm?"F2F2F7":"9EA7B8",true);
-            dc.DrawText(allFt,new Point(w-Rail-allFt.Width,mr.Y+(mr.Height-allFt.Height)/2));
+            if(hm)Box(dc,mr.X,mr.Y,mr.Width,mr.Height,8,"0EFFFFFF");
+            Text(dc,"还有 "+OverflowCount+" 个活动会话",Pad,mr.Y+mr.Height/2.0,SubSize,hm?"EEF1F6":"9EA8B8",240,false);
+            var allFt=Format("全部 ↗",SubSize,hm?"EEF1F6":"9EA8B8",true);
+            dc.DrawText(allFt,new Point(RightX-allFt.Width,mr.Y+(mr.Height-allFt.Height)/2.0));
+            y=mr.Bottom+4;
         }
+        DrawCompletedSection(dc,w,ref y);
     }
+
     void RenderTargetContent(DrawingContext dc,double w,double h){
         if(!expanded && !approvalOpen){
             DrawBand(dc,w,h);
             if(IsGrown)DrawGrown(dc,w);
-            else DrawCompact(dc,w);
+            else DrawCompact(dc,w,h);
             return;
         }
         if(IsSingleExpanded){
@@ -1313,10 +1864,7 @@ partial class Capsule : FrameworkElement {
             return;
         }
         DrawHeader(dc,w);
-        if(approvalOpen){
-            dc.DrawLine(new Pen(Ink("14FFFFFF"),0.6),new Point(0,ApprovalHeader),new Point(w,ApprovalHeader));
-            return;
-        }
+        if(approvalOpen)return;
         DrawSessions(dc,w,h);
         DrawBand(dc,w,h);
     }
@@ -1328,7 +1876,7 @@ partial class Capsule : FrameworkElement {
     internal void RenderCard(DrawingContext dc,double w,double h){
         if(w<24 || h<4 || (job==null && !IsGrown && !approvalOpen))return;
         double r=morphing?morphCurR:TargetRadius;
-        var shellRect=new Rect(.4,.4,Math.Max(1,w-.8),Math.Max(1,h-.8));
+        var shellRect=new Rect(.5,.5,Math.Max(1,w-1.0),Math.Max(1,h-1.0));
         DrawShell(dc,shellRect,r);
         dc.PushClip(ShellGeometry(new Rect(0,0,w,h),r));
         if(morphing){
@@ -1365,13 +1913,13 @@ partial class Capsule : FrameworkElement {
             if(MinimalBar && !morphing){
                 double bandH=6;
                 double by=morphBottom?h-bandH:0;
-                double bx=AlignOffsetX(w,CompactWidth,morphAlign);
+                double bx=AlignOffsetX(w,CompactW,morphAlign);
                 dc.PushTransform(new TranslateTransform(bx,by));
-                DrawBand(dc,CompactWidth,bandH);
+                DrawBand(dc,CompactW,bandH);
                 dc.Pop();
                 return;
             }
-            var shellRect=new Rect(sx+.4,sy+.4,Math.Max(1,cw-.8),Math.Max(1,ch-.8));
+            var shellRect=new Rect(sx+.5,sy+.5,Math.Max(1,cw-1.0),Math.Max(1,ch-1.0));
             DrawShell(dc,shellRect,cr);
             var clip=ShellGeometry(new Rect(sx,sy,cw,ch),cr);
             dc.PushClip(clip);
@@ -1406,7 +1954,7 @@ partial class Capsule : FrameworkElement {
             double curH=Math.Max(8,Math.Min(h,morphCurH));
             double sx=AlignOffsetX(w,curW,morphAlign);
             double sy=morphBottom?Math.Max(0,h-curH):0;
-            var shellRect=new Rect(sx+.4,sy+.4,Math.Max(1,curW-.8),Math.Max(1,curH-.8));
+            var shellRect=new Rect(sx+.5,sy+.5,Math.Max(1,curW-1.0),Math.Max(1,curH-1.0));
             DrawShell(dc,shellRect,morphCurR);
             var clip=ShellGeometry(new Rect(sx,sy,curW,curH),morphCurR);
             dc.PushClip(clip);

@@ -194,13 +194,13 @@ partial class Pulse : Window {
         UseLayoutRounding=true;SnapsToDevicePixels=true;
         TextOptions.SetTextRenderingMode(this,TextRenderingMode.ClearType);
         TextOptions.SetTextFormattingMode(this,TextFormattingMode.Ideal);
-        ResizeMode=ResizeMode.NoResize;SizeToContent=SizeToContent.Manual;Width=228;Height=Capsule.CompactHeight;
+        ResizeMode=ResizeMode.NoResize;SizeToContent=SizeToContent.Manual;Width=Capsule.CompactWidth;Height=Capsule.CompactHeight;
         InitApprovalHost();
         ui.HorizontalAlignment=HorizontalAlignment.Left;
         ui.VerticalAlignment=VerticalAlignment.Top;
         root.HorizontalAlignment=HorizontalAlignment.Left;
         root.VerticalAlignment=VerticalAlignment.Top;
-        root.Width=228;
+        root.Width=Capsule.CompactWidth;
         root.Height=Capsule.CompactHeight;
         root.Children.Add(ui);
         root.Children.Add(approvalHost);
@@ -252,8 +252,10 @@ partial class Pulse : Window {
             var pt=ToCardPoint(e.GetPosition(ui));
             ui.UpdateHoverRow(pt);
             UpdateWaitTip();
-            bool clickable=ui.HitApprovalButton(pt) ||
-                ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt);
+            bool clickable=ui.HitCollapseButton(pt) || ui.HitApprovalButton(pt) ||
+                ui.HitBotHeader(pt)!=null || ui.HitSingleMetaButton(pt) || ui.HitDoneToggle(pt) ||
+                ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt) ||
+                ui.WaitActionAt(pt)!=null || ui.HitCompactCapsule(pt);
             Cursor=clickable?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;
             ui.InvalidateVisual();
         };
@@ -268,13 +270,22 @@ partial class Pulse : Window {
         };
         LostMouseCapture+=delegate{downZone=null;};
         MouseLeftButtonDown+=(sender,e)=>{
-            if(e.Handled || (!ui.expanded && !approvalOpen))return;
+            if(e.Handled)return;
             var pt=ToCardPoint(e.GetPosition(ui));
-            if(ui.HitApprovalButton(pt))downZone="approval";
+            if(!ui.expanded && !approvalOpen){
+                if(ui.HitCompactCapsule(pt))downZone="compact";
+                return;
+            }
+            if(ui.HitCollapseButton(pt))downZone="collapse";
+            else if(ui.HitApprovalButton(pt))downZone="approval";
             else if(ui.HitOpenKettu(pt))downZone="open";
             else if(approvalOpen)downZone=null;
+            else if(ui.HitSingleMetaButton(pt))downZone="single_meta";
+            else if(ui.HitDoneToggle(pt))downZone="done_toggle";
             else if(ui.HitMoreRow(pt))downZone="more";
             else{
+                string botId=ui.HitBotHeader(pt);
+                if(botId!=null){downZone="bot:"+botId;return;}
                 string wait=ui.WaitActionAt(pt);
                 int idx=ui.HitRowIndex(pt);
                 if(e.ClickCount==2 && wait==null && idx>=0){
@@ -292,13 +303,37 @@ partial class Pulse : Window {
             downZone=null;
             if(e.Handled || zone==null)return;
             var pt=ToCardPoint(e.GetPosition(ui));
+            if(zone=="compact" && ui.HitCompactCapsule(pt)){TogglePin();return;}
+            if(zone=="collapse" && ui.HitCollapseButton(pt)){CollapseToCompact(Now);return;}
             if(zone=="approval" && ui.HitApprovalButton(pt)){ToggleApproval();return;}
             if(zone=="open" && ui.HitOpenKettu(pt)){CloseApproval(false);CollapseToCompact(Now);OpenApp();return;}
             if(approvalOpen)return;
+            if(zone=="single_meta" && ui.HitSingleMetaButton(pt)){
+                ui.singleMetaExpanded=!ui.singleMetaExpanded;
+                ui.InvalidateVisual();
+                if(tray.Visible)Refresh();
+                return;
+            }
+            if(zone=="done_toggle" && ui.HitDoneToggle(pt)){
+                ui.doneExpanded=!ui.doneExpanded;
+                ui.InvalidateVisual();
+                if(tray.Visible)Refresh();
+                return;
+            }
+            if(zone.StartsWith("bot:",StringComparison.Ordinal)){
+                string hitBot=ui.HitBotHeader(pt);
+                if(hitBot!=null && zone=="bot:"+hitBot){
+                    ui.ToggleBotCollapse(hitBot);
+                    ui.InvalidateVisual();
+                    if(tray.Visible)Refresh();
+                }
+                return;
+            }
             if(zone=="more" && ui.HitMoreRow(pt)){CollapseToCompact(Now);OpenApp();return;}
             if(zone==ui.WaitActionAt(pt)){
                 waitTip.IsOpen=false;
-                OpenApp();
+                if(PendingApprovalCount()>0)OpenApproval();
+                else OpenApp();
                 return;
             }
             SelectSessionRow(zone,pt);
@@ -710,6 +745,8 @@ partial class Pulse : Window {
         if(!expand && openerMode==OpenerMode.Pinned){explicitPinned=false;openerMode=OpenerMode.None;SetInteractiveFocus(false);}
         ui.bandBottom=bottom;ui.options=options;ui.notch=!bottom && options.Style=="notch";
         ui.job=job;ui.demo=demo;ui.removed=demo?(ended?1:0):state.Finished;
+        ui.groups=demo?null:state.Groups;
+        ui.recentDone=demo || state.Current==null?new RecentDoneRecord[0]:state.Current.recentDone;
         ui.waiting=ended?0:demo?(job.IsWaiting?1:0):state.Waiting;
         ui.active=ended?0:demo?3-ui.waiting:state.Running;
         ui.expanded=expand;
@@ -720,8 +757,8 @@ partial class Pulse : Window {
         ui.dwellActive=dwellSince>=0 && !expand && !ui.approvalOpen && !ui.IsGrown;
         ui.revealToast=hover;
         ui.toastQueued=toastQueue.Count;
-        // Native OS click-through when compact or non-interactive toast; interactive when expanded or approving!
-        SetMousePassThrough(!ui.approvalOpen && !expand);
+        // Native OS click-through when compact+hover-expand or non-interactive toast; interactive when expanded, approving, or click-to-expand!
+        SetMousePassThrough(!ui.approvalOpen && !expand && (dodged || ui.MinimalBar || options.HoverExpand));
         if(!expand && !ui.approvalOpen)ReleaseAllCapture();
         if(ui.approvalOpen)SyncApprovalPanel();
         else if(approvalHost!=null && approvalHost.Visibility!=Visibility.Collapsed)approvalHost.Visibility=Visibility.Collapsed;
@@ -751,7 +788,7 @@ partial class Pulse : Window {
         ui.InvalidateVisual();
         return true;
     }
-    const double CanvasW=432, CanvasH=492;
+    const double CanvasW=440, CanvasH=560;
     bool morphHooked, lastPlacedBottom, lastPlacedNotch;
     double morphStart, morphDuration, morphStartW, morphStartH, morphStartR;
     double morphEnvW, morphEnvH, morphTargetR, lastStaticW, lastStaticH, lastStaticR, lastPlacedScale=-1;
@@ -776,13 +813,13 @@ partial class Pulse : Window {
         double oy=ui.canvasMode && bottom?Math.Max(0,root.Height-targetH):0;
         approvalHost.HorizontalAlignment=HorizontalAlignment.Left;
         approvalHost.VerticalAlignment=VerticalAlignment.Top;
-        approvalHost.Margin=new Thickness(ox+16,oy+Capsule.ApprovalHeader+10,0,0);
+        approvalHost.Margin=new Thickness(ox+ui.Pad,oy+Capsule.ApprovalHeader+8,0,0);
     }
     void EnsureCanvasPlaced(Desktop.Display display){
         double units=display.dpi/96.0;
         double maxH=Math.Max(160,Math.Floor(display.work.Height/(units*Math.Max(0.5,options.Scale))));
         double ch=Math.Min(CanvasH,maxH);
-        double cw=Math.Min(CanvasW,Math.Max(228,Math.Floor(display.work.Width/(units*Math.Max(0.5,options.Scale)))));
+        double cw=Math.Min(CanvasW,Math.Max(232,Math.Floor(display.work.Width/(units*Math.Max(0.5,options.Scale)))));
         bool notchTop=!bottom && ui.notch;
         bool needPlace=lastPlacedWork!=display.work || lastPlacedAlign!=position ||
             lastPlacedBottom!=bottom || lastPlacedNotch!=notchTop ||
@@ -819,8 +856,8 @@ partial class Pulse : Window {
     }
     Drawing.Rectangle ActiveHoverRect(Desktop.Display display){
         if(!ui.canvasMode && !ui.morphing)return Desktop.Actual(hwnd);
-        double w=ui.morphing?ui.morphCurW:(ui.MinimalBar?Capsule.CompactWidth:ui.CardWidth);
-        double h=ui.morphing?ui.morphCurH:(ui.MinimalBar?Capsule.CompactHeight:ui.CardHeight);
+        double w=ui.morphing?ui.morphCurW:(ui.MinimalBar?ui.CompactW:ui.CardWidth);
+        double h=ui.morphing?ui.morphCurH:(ui.MinimalBar?ui.CompactH:ui.CardHeight);
         var winRect=Desktop.Actual(hwnd);
         if(winRect.Width<=0 || root.Width<=0 || root.Height<=0)return winRect;
         double sx=winRect.Width/root.Width;
@@ -849,7 +886,7 @@ partial class Pulse : Window {
                     var vb=new VisualBrush(approvalHost){
                         Stretch=Stretch.None,AlignmentX=AlignmentX.Left,AlignmentY=AlignmentY.Top
                     };
-                    dc.DrawRectangle(vb,null,new Rect(16,Capsule.ApprovalHeader+10,
+                    dc.DrawRectangle(vb,null,new Rect(ui.Pad,Capsule.ApprovalHeader+8,
                         approvalHost.ActualWidth,approvalHost.ActualHeight));
                 }
             }
@@ -1087,7 +1124,7 @@ partial class Pulse : Window {
         if(modeChanged || (Math.Abs(lastStaticW-ui.CardWidth)>=1 || Math.Abs(lastStaticH-ui.CardHeight)>=1) && !ui.morphing){
             if(wasMinimal){
                 // Expanding out of the 2px minimal band: start cleanly from compact pill width.
-                prevW=Capsule.CompactWidth;prevH=16;prevR=10;ghost=null;
+                prevW=ui.CompactW;prevH=16;prevR=10;ghost=null;
             }
             StartMorph(display,prevW,prevH,prevR,ghost);
             return;
