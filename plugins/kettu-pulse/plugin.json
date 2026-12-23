@@ -2,11 +2,11 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-pulse",
   "displayName": "Kettu Pulse",
-  "version": "1.4.0",
-  "description": "Monitor Kettu sessions from a Dynamic Island on Windows. Track task progress, view active sessions, and receive approval and completion alerts. Requires the Kettu Pulse desktop companion.",
+  "version": "1.5.0",
+  "description": "Follow sessions and Bots on Windows with Kettu Pulse. Kettu starts the local companion and sends progress, optional previews and command approvals over standard input and output.",
   "author": { "name": "kongshan-zhuyu" },
   "license": "MIT",
-  "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.4.0",
+  "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.5.0",
   "repository": "https://github.com/kongshan-zhuyu/kettu-plugins",
   "extensions": {
     "sh.kettu": {
@@ -27,23 +27,27 @@
       "locales": {
         "zh-CN": {
           "title": "Kettu Pulse",
-          "description": "在 Windows 桌面通过灵动岛实时查看 AI 会话进度、任务状态和审批提醒，需另装 Windows 程序。可选本机连接，支持脱敏回复预览与命令审批。",
-          "about": "在 Windows 桌面通过灵动岛实时查看 Kettu 多会话进度、待处理请求与审批提醒。1.4.0 带来全新品牌图标、统一暖橙 8 相位状态点阵、更对齐的单/多会话展开卡片，以及固定透明画布的无闪烁悬停过渡。需另装配套 Windows x64 程序；可选本机自动认证连接，支持脱敏回复预览与命令审批。"
+          "description": "在 Windows 灵动岛查看会话与 Bot 进度、完成提醒和本机命令审批。Kettu 自动启动本机程序，通过标准输入输出同步。",
+          "about": "Kettu 0.1.98 自动启动 Windows x64 程序，按事件同步会话进度、Bot 分组和最近结束的任务。标题默认隐藏，可选择显示标题、脱敏回复预览，并通过 Pulse 频道转达本机命令审批。"
         },
         "en": {
           "title": "Kettu Pulse",
-          "description": "Monitor Kettu sessions from a Dynamic Island on Windows.",
-          "about": "Monitor Kettu sessions from a Dynamic Island on Windows. Track task progress, view active sessions, and receive approval and completion alerts. Requires the Kettu Pulse desktop companion."
+          "description": "Monitor sessions, Bots and approvals in Kettu’s local Windows companion.",
+          "about": "Follow sessions and Bots on Windows with Kettu Pulse. Kettu starts the local companion and sends progress, optional previews and command approvals over standard input and output."
         }
       },
       "api": 1,
       "script": "./main.js",
-      "permissions": ["sessions.summary", "sessions.content", "network.custom", "requests.answer"],
-      "events": ["session.started", "session.needsUser", "session.toolFinished", "session.turnEnded"],
+      "permissions": ["sessions.summary", "sessions.content", "workspace.read", "remote.hosts", "requests.answer", "native"],
+      "events": ["session.created", "session.started", "session.renamed", "session.archived", "session.unarchived", "session.activityChanged", "session.toolFinished", "session.turnEnded", "session.needsUser", "workspace.changed"],
+      "native": {
+        "source": "https://github.com/kongshan-zhuyu/kettu-plugins",
+        "start": "auto",
+        "programs": [{ "platform": "win32", "arch": "x64", "path": "./bin/KettuPulse.exe" }]
+      },
       "channels": [{ "id": "pulse", "title": "Windows Pulse · 本机命令审批" }],
       "settings": [
-        { "key": "endpoint", "type": "url", "title": "本机连接地址（可选）", "description": "只看进度无需填写。增强功能请在 Windows 托盘 → Kettu Pulse → 设置向导复制地址，粘贴到此处并保存。已有配对请保留原地址和密钥。" },
-        { "key": "pairKey", "type": "secret", "title": "旧版手动配对密钥（可选，自动认证请留空）" },
+        { "key": "showTitles", "type": "boolean", "title": "显示会话标题与活动详情", "description": "同时允许显示已转发到 Pulse 频道的命令审批。投屏前建议关闭。", "default": false },
         { "key": "preview", "type": "boolean", "title": "展开时预览脱敏回复（需开启标题，仍可能含隐私）", "default": false },
         {
           "key": "style",
@@ -198,7 +202,7 @@
           "key": "notifyEnd",
           "type": "boolean",
           "title": "本轮结束提醒",
-          "description": "在线主机的活动列表中不再有该会话时提示。取消或出错也可能触发。",
+          "description": "会话本轮结束时提示。取消或出错也可能触发。",
           "default": true
         },
         {
