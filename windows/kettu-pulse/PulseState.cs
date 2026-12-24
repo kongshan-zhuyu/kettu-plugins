@@ -7,7 +7,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 sealed class PulseOptions {
     public string Style="pill",Size="normal",CapsuleMode="classic",Align="center",Monitor="primary";
     public int BandBrightness=100,FlowSpeed=100,Opacity=100,CollapseSeconds=6;
-    public bool CapsuleMotion=true,HoverExpand=true,HideIdle=true,NotifyEnd=true,NotifyWaiting=true;
+    public bool CapsuleMotion=true,HoverExpand=true,IdleHoverWake=true,HideIdle=true,NotifyEnd=true,NotifyWaiting=true;
     public bool ShowModel=true,ShowDuration=true,ShowPlan=true,ShowSessions=true,ShowSource=true;
     public bool Bottom=false,HideFullscreen=false,OnlyAlerts=false,Sound=false,ShowTitles=true,Preview=false;
     // V27 size tiers (small/normal/large) are rendered natively in DIPs by Capsule.
@@ -63,14 +63,19 @@ sealed partial class SessionRecord {
     public string hostId {get;set;}
     public string hostName {get;set;}
     internal string waitingKind;
+    internal long? waitObservedAt;
     internal string phase {get{return activity==null?null:activity.kind;}}
     internal bool HasApproval;
+    internal bool HasUniqueApproval;
+    internal bool IsSubSession {get{return !Ended && (origin=="subagent" || origin=="bot_work" || !String.IsNullOrEmpty(parentId));}}
     internal bool IsWaiting {get{return !Ended && (waiting || HasApproval || (attention && state!="closed") || state=="waiting" ||
         state=="awaiting_permission" || state=="auth_required" || state=="sign_in");}}
     internal bool Active {get{return (doing && state!="closed") || IsWaiting || state=="running" || state=="starting";}}
     internal bool NeedsAuthorization {get{return IsWaiting && (HasApproval || state=="awaiting_permission" ||
         waitingKind=="permission" || waitingKind=="file_access" || waitingKind=="app" || waitingKind=="origin");}}
-    internal bool Local=true;
+    internal bool? hostIsSelf;
+    internal bool Local {get{return hostIsSelf??(String.IsNullOrEmpty(hostId) || hostId=="local");}}
+    internal string deviceLabel;
     internal static string KeyFor(string host,string id){
         if(String.IsNullOrEmpty(host))host="local";
         return host.Length+":"+host+id;
@@ -78,16 +83,40 @@ sealed partial class SessionRecord {
     internal string Key {get{return Ended?"done:"+Completion.id:KeyFor(hostId,id);}}
     internal RecentDoneRecord Completion;
     internal bool Ended {get{return Completion!=null;}}
+    internal string TargetId {get{return Ended?Completion.sessionId:id;}}
+    internal string TargetHost {get{return Ended?Completion.hostId:hostId;}}
+    internal bool TargetLocal {get{
+        if(!Ended)return Local;
+        return Completion.hostIsSelf??(TargetHost==hostId?Local:TargetHost==null || TargetHost=="local");
+    }}
     internal int Number;
 }
 
 sealed class RecentDoneRecord {
+    internal bool? hostIsSelf;
+    public string hostId {get;set;}
+    public string agent {get;set;}
+    internal bool Success {get{return outcome=="end_turn";}}
+    internal bool Failed {get{return outcome=="error" || outcome=="failed";}}
+    internal string Color {get{return Success?"78D8C6":Failed?"FCA5A5":"9EA8B8";}}
+    internal string Label {get{
+        if(Success)return "已完成";
+        if(Failed)return "失败";
+        if(outcome=="cancelled" || outcome=="canceled")return "已取消";
+        return "已结束";
+    }}
+    internal SessionRecord AsSession(){
+        return new SessionRecord{id=id,hostId=hostId,hostIsSelf=hostIsSelf,title=title,origin=origin,botId=botId,agent=agent,Completion=this};
+    }
     public string id {get;set;}
     public string sessionId {get;set;}
+    public string origin {get;set;}
     public string botId {get;set;}
     public string botName {get;set;}
     public string title {get;set;}
     public string outcome {get;set;}
+    public bool restored {get;set;}
+    public bool timeUnknown {get;set;}
     public long endedAt {get;set;}
 }
 sealed class ApprovalCard {
@@ -166,6 +195,20 @@ sealed class PulseSync {
         row[name]=!String.IsNullOrEmpty(kind) && kind!="none" && kind!="false";
         return kind;
     }
+    // Only generic device aliases from the host directory may be shown, never raw session names.
+    static readonly System.Text.RegularExpressions.Regex DeviceAlias=new System.Text.RegularExpressions.Regex(
+        @"\A(?:(?:办公|工作|开发|测试|家用|家里|公司|远程|主力|备用|个人|客厅|书房)?(?:电脑|台式机|笔记本|工作站|服务器|主机|设备|机)|(?:(?:office|work|home|dev|test|studio|gaming)[ -])?(?:PC|Laptop|Desktop|Workstation|Mac(?:Book)?(?: (?:Air|Pro|Mini|Studio))?|Windows|Linux|iMac|ThinkPad|Surface(?: Pro)?))(?:[ -]?[0-9]{1,2})?\z",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    static void ResolveDevice(SessionRecord row,HostInfo[] hosts){
+        var matches=hosts.Where(h=>String.IsNullOrEmpty(row.hostId)?h.isSelf:h.id==row.hostId).ToArray();
+        var host=matches.Length==1?matches[0]:null;
+        if(host!=null)row.hostIsSelf=host.isSelf;
+        if(host==null || hosts.Length<2 || String.IsNullOrWhiteSpace(host.id) ||
+            String.IsNullOrEmpty(host.name) || host.name.Length>32 || !DeviceAlias.IsMatch(host.name) ||
+            hosts.Any(h=>String.Equals(h.id,host.name,StringComparison.OrdinalIgnoreCase)) ||
+            hosts.Count(h=>String.Equals(h.name,host.name,StringComparison.OrdinalIgnoreCase))!=1)return;
+        row.deviceLabel=host.name;
+    }
     internal static PulseSync Parse(JavaScriptSerializer json,Map map){
         object raw;
         if(map.TryGetValue("settings",out raw)){
@@ -183,10 +226,11 @@ sealed class PulseSync {
         }
         if(map.TryGetValue("approvals",out raw)){
             foreach(Map card in (object[])raw){
-                object flag;
+                object flag,sid;
                 if(!card.TryGetValue("token",out flag) || !(flag is string) ||
                     !card.TryGetValue("id",out flag) || !(flag is string))return null;
-                if(!card.TryGetValue("verifiedSession",out flag) || !Object.Equals(flag,true)){
+                bool hasSid=card.TryGetValue("sessionId",out sid) && sid is string && !String.IsNullOrWhiteSpace((string)sid);
+                if(!card.TryGetValue("verifiedSession",out flag) || !Object.Equals(flag,true) || !hasSid){
                     card["verifiedSession"]=false;
                     card["sessionId"]=null;
                 }
@@ -195,12 +239,11 @@ sealed class PulseSync {
         var frame=json.ConvertToType<PulseSync>(map);
         if(frame.at<=0 || frame.settings==null)return null;
         frame.settings.Normalize();
-        var local=new HashSet<string>(frame.hosts.Where(h=>h.isSelf).Select(h=>h.id));
         for(int i=0;i<frame.sessions.Length;i++){
             var s=frame.sessions[i];
             if(String.IsNullOrWhiteSpace(s.id))return null;
             s.waitingKind=kinds[i];
-            s.Local=String.IsNullOrEmpty(s.hostId) || s.hostId=="local" || local.Contains(s.hostId);
+            ResolveDevice(s,frame.hosts);
         }
         frame.bots=frame.bots.Where(b=>!String.IsNullOrWhiteSpace(b.id)).GroupBy(b=>b.id).Select(g=>g.First()).ToArray();
         frame.sessions=frame.sessions.GroupBy(s=>s.Key).Select(g=>g.First()).ToArray();
@@ -217,6 +260,7 @@ sealed class PulseSync {
 sealed class BotGroup {
     internal BotInfo Bot;
     internal SessionRecord Main;
+    internal SessionRecord MainTarget;
     internal readonly List<SessionRecord> Children=new List<SessionRecord>();
     internal IEnumerable<SessionRecord> Visible(bool collapsed){
         if(Main!=null)yield return Main;
@@ -235,10 +279,15 @@ sealed class SessionGroups {
         var byKey=frame.sessions.ToDictionary(s=>s.Key);
         var owners=new Dictionary<SessionRecord,BotGroup>();
         foreach(var s in frame.sessions){
-            if(s.origin!="bot_main" && s.origin!="bot_work" && s.origin!="subagent")continue;
             BotGroup g;
-            if(!byBot.TryGetValue(s.botId??"",out g) && s.origin=="bot_main")g=byMain[s.id].FirstOrDefault();
-            if(g!=null)owners[s]=g;
+            if(!String.IsNullOrEmpty(s.botId) && byBot.TryGetValue(s.botId,out g)){
+                owners[s]=g;
+                continue;
+            }
+            if(s.origin=="bot_main"){
+                g=byMain[s.id].FirstOrDefault();
+                if(g!=null)owners[s]=g;
+            }
         }
         // Resolve nested agents independently of input order, break parent cycles.
         foreach(var s in frame.sessions){
@@ -254,6 +303,19 @@ sealed class SessionGroups {
             if(s.origin=="bot_main" && group.Main==null)group.Main=s;
             else group.Children.Add(s);
         }
+        foreach(var g in Bots){
+            string id=g.Bot.sessionId;
+            if(String.IsNullOrWhiteSpace(id))continue;
+            var matches=frame.sessions.Where(s=>s.id==id).ToArray();
+            if(matches.Length==1 && (g.Main==null || matches[0]==g.Main) && matches[0].origin!="bot_work" &&
+                matches[0].origin!="subagent" && (matches[0].botId==null || matches[0].botId==g.Bot.id))
+                g.MainTarget=matches[0];
+            else{
+                // A missing or ambiguous remote origin must not produce a local session URI.
+                bool local=matches.Length==0 && g.Main==null && g.Children.All(c=>c.Local);
+                g.MainTarget=new SessionRecord{id=id,hostIsSelf=local};
+            }
+        }
     }
 }
 
@@ -265,6 +327,37 @@ sealed class MonitorState {
     internal int Waiting {get;private set;}
     internal int Running {get{return jobs.Length-Waiting;}}
     internal int Finished {get{return gone.Length;}}
+    internal SessionRecord[] History=new SessionRecord[0];
+    internal RecentDoneRecord[] HistoryItems=new RecentDoneRecord[0];
+    readonly HashSet<string> resumed=new HashSet<string>();
+    void UpdateHistory(PulseSync frame){
+        var self=frame.hosts.FirstOrDefault(h=>h.isSelf);
+        string local=self==null?"local":self.id;
+        Func<string,string> host=h=>String.IsNullOrEmpty(h) || h=="local"?local:h;
+        var active=new HashSet<string>(jobs.Select(j=>SessionRecord.KeyFor(host(j.hostId),j.id)));
+        var seen=new HashSet<string>();
+        var rows=new List<SessionRecord>();
+        var displayed=new HashSet<string>(History.Select(s=>s.Completion.id));
+        resumed.IntersectWith(frame.recentDone.Select(d=>d.id));
+        foreach(var d in frame.recentDone.OrderByDescending(d=>d.endedAt)){
+            if(!String.IsNullOrWhiteSpace(d.sessionId)){
+                string key=SessionRecord.KeyFor(host(d.hostId),d.sessionId);
+                if(!seen.Add(key))continue;
+                if(active.Contains(key)){
+                    // A just-ended event can arrive ahead of the matching inactive snapshot.
+                    if(displayed.Contains(d.id))resumed.Add(d.id);
+                    continue;
+                }
+            }
+            if(!String.IsNullOrEmpty(d.hostId)){
+                var origin=frame.hosts.FirstOrDefault(h=>h.id==d.hostId);
+                d.hostIsSelf=origin==null?(bool?)null:origin.isSelf;
+            }
+            if(!resumed.Contains(d.id))rows.Add(d.AsSession());
+        }
+        History=rows.ToArray();
+        HistoryItems=History.Select(s=>s.Completion).ToArray();
+    }
     internal double expandUntil;
     readonly Dictionary<string,ApprovalCard> sent=new Dictionary<string,ApprovalCard>();
     readonly HashSet<string> confirmed=new HashSet<string>();
@@ -275,13 +368,111 @@ sealed class MonitorState {
     internal void Sent(ApprovalCard card){
         sent[card.token]=card;
         expandUntil=0;
+        RefreshApprovalFlags(NativeStdio.NowMs);
     }
     internal bool Acknowledge(ApprovalResult result){
         ApprovalCard card;
         if(!sent.TryGetValue(result.token,out card) || card.id!=result.id || confirmed.Contains(result.token))return false;
         if(result.ok)confirmed.Add(result.token);
         else sent.Remove(result.token);
+        RefreshApprovalFlags(NativeStdio.NowMs);
         return true;
+    }
+
+    internal SessionRecord VerifiedSessionFor(ApprovalCard card){
+        if(card==null || !card.verifiedSession || String.IsNullOrWhiteSpace(card.sessionId) ||
+            Current==null || Current.sessions==null)return null;
+        SessionRecord match=null;
+        foreach(var s in Current.sessions){
+            if(s==null || s.id!=card.sessionId)continue;
+            if(!s.Local)return null;
+            if(match!=null)return null;
+            match=s;
+        }
+        return match;
+    }
+    internal bool IsVerifiedApproval(ApprovalCard card){
+        return VerifiedSessionFor(card)!=null;
+    }
+    internal ApprovalCard VerifiedCardFor(SessionRecord row,long now){
+        if(row==null || row.Ended || !row.Local || String.IsNullOrWhiteSpace(row.id) || Current==null)return null;
+        ApprovalCard match=null;
+        foreach(var card in Pending(now)){
+            if(card==null || !card.verifiedSession || card.sessionId!=row.id)continue;
+            var verified=VerifiedSessionFor(card);
+            if(verified==null || verified.Key!=row.Key)continue;
+            if(match!=null)return null;
+            match=card;
+        }
+        return match;
+    }
+    internal SessionRecord FindSessionByKey(string key){
+        if(String.IsNullOrEmpty(key) || Current==null || Current.sessions==null)return null;
+        foreach(var s in Current.sessions)if(s!=null && s.Key==key)return s;
+        return null;
+    }
+    internal SessionRecord ParentSessionFor(SessionRecord row){
+        if(row==null || Current==null || Current.sessions==null)return null;
+        var hosts=Current.hosts??new HostInfo[0];
+        var self=hosts.FirstOrDefault(h=>h.isSelf);
+        string local=self==null?"local":self.id;
+        Func<string,string> normHost=h=>String.IsNullOrEmpty(h) || h=="local"?local:h;
+        string rowHost=normHost(row.TargetHost);
+        var byKey=new Dictionary<string,SessionRecord>(StringComparer.Ordinal);
+        foreach(var s in Current.sessions){
+            if(s==null || String.IsNullOrWhiteSpace(s.id))continue;
+            byKey[SessionRecord.KeyFor(normHost(s.hostId),s.id)]=s;
+        }
+        var visited=new HashSet<string>(StringComparer.Ordinal);
+        if(!String.IsNullOrWhiteSpace(row.id))visited.Add(SessionRecord.KeyFor(rowHost,row.id));
+        string curParent=row.parentId;
+        SessionRecord firstSubParent=null;
+        while(!String.IsNullOrWhiteSpace(curParent)){
+            string pKey=SessionRecord.KeyFor(rowHost,curParent);
+            if(!visited.Add(pKey))break;
+            SessionRecord parent;
+            if(!byKey.TryGetValue(pKey,out parent))break;
+            if(IsConfirmedTarget(parent) && Pulse.SessionUri(parent)!=null){
+                if(parent.origin!="subagent")return parent;
+                if(firstSubParent==null)firstSubParent=parent;
+            }
+            curParent=parent.parentId;
+        }
+        if(firstSubParent!=null)return firstSubParent;
+        if(!String.IsNullOrWhiteSpace(row.botId) && Groups!=null && Groups.Bots!=null){
+            var bg=Groups.Bots.FirstOrDefault(g=>g!=null && g.Bot!=null && g.Bot.id==row.botId);
+            if(bg!=null && bg.MainTarget!=null && bg.MainTarget.id!=row.id &&
+                bg.MainTarget.TargetLocal==row.TargetLocal &&
+                (bg.MainTarget.TargetLocal || normHost(bg.MainTarget.TargetHost)==rowHost) &&
+                Pulse.SessionUri(bg.MainTarget)!=null &&
+                (IsConfirmedTarget(bg.MainTarget) || bg.MainTarget.TargetLocal)){
+                return bg.MainTarget;
+            }
+        }
+        return null;
+    }
+    void ApplyApprovalFlags(PulseSync frame,long now){
+        if(frame==null || frame.sessions==null)return;
+        var verifiedCounts=new Dictionary<string,int>(StringComparer.Ordinal);
+        if(frame.approvals!=null){
+            foreach(var c in frame.approvals){
+                if(c==null || c.expiresAt<=now || !c.verifiedSession || String.IsNullOrEmpty(c.sessionId) ||
+                    sent.ContainsKey(c.token))continue;
+                int n;
+                verifiedCounts.TryGetValue(c.sessionId,out n);
+                verifiedCounts[c.sessionId]=n+1;
+            }
+        }
+        var ids=frame.sessions.ToLookup(s=>s.id);
+        foreach(var s in frame.sessions){
+            int count=0;
+            bool ok=s.Local && verifiedCounts.TryGetValue(s.id,out count) && ids[s.id].Count()==1;
+            s.HasApproval=ok;
+            s.HasUniqueApproval=ok && count==1;
+        }
+    }
+    void RefreshApprovalFlags(long now){
+        if(Current!=null)ApplyApprovalFlags(Current,now);
     }
 
     internal bool Next(PulseSync frame,double t,long now){
@@ -292,17 +483,21 @@ sealed class MonitorState {
             sent.Remove(token);
             confirmed.Remove(token);
         }
-        var verified=new HashSet<string>(frame.approvals.Where(c=>c.expiresAt>now &&
-            c.verifiedSession && !String.IsNullOrEmpty(c.sessionId)).Select(c=>c.sessionId));
-        var ids=frame.sessions.ToLookup(s=>s.id);
-        foreach(var s in frame.sessions)s.HasApproval=verified.Contains(s.id) && ids[s.id].Count()==1;
+        ApplyApprovalFlags(frame,now);
         Groups=new SessionGroups(frame);
         jobs=frame.sessions.Where(s=>s.Active).OrderByDescending(s=>s.IsWaiting).ToArray();
         int next=1;
         var used=new HashSet<int>(previous.Values.Select(s=>s.Number));
         foreach(var s in jobs){
             SessionRecord old;
-            if(previous.TryGetValue(s.Key,out old))s.Number=old.Number;
+            bool known=previous.TryGetValue(s.Key,out old);
+            // SessionInfo has no wait timestamp. Only count time observed in this wait.
+            if(s.IsWaiting){
+                bool sameWait=known && old.IsWaiting && old.waitingKind==s.waitingKind &&
+                    old.turnStartedAt==s.turnStartedAt && old.waitObservedAt.HasValue;
+                s.waitObservedAt=sameWait?old.waitObservedAt:now;
+            }else s.waitObservedAt=null;
+            if(known)s.Number=old.Number;
             else{
                 while(used.Contains(next))next++;
                 s.Number=next++;
@@ -314,22 +509,47 @@ sealed class MonitorState {
         if(ask)expandUntil=t+o.CollapseSeconds;
         if(!o.NotifyWaiting || Waiting==0)expandUntil=0;
         var prior=new HashSet<string>(Current==null?Enumerable.Empty<string>():Current.recentDone.Select(d=>d.id));
-        gone=frame.recentDone.Where(d=>o.NotifyEnd && d.endedAt>now-1000L*o.CollapseSeconds)
-            .Select(d=>new SessionRecord{id=d.id,title=d.title,botId=d.botId,Completion=d}).ToArray();
+        UpdateHistory(frame);
+        gone=History.Where(s=>o.NotifyEnd && !s.Completion.restored && s.Completion.endedAt>now-1000L*o.CollapseSeconds).ToArray();
         bool sound=Current!=null && o.Sound && (ask || gone.Any(s=>!prior.Contains(s.id)));
         Current=frame;
         return sound;
     }
     internal SessionRecord[] OtherRows(bool ended){
-        return ended?gone.Skip(1).ToArray():jobs.Skip(1).Concat(gone).ToArray();
+        return (ended?History:jobs).Skip(1).ToArray();
     }
-    internal SessionRecord Pick(bool onlyAlerts,PulseOptions o,long now,out bool ended){
+    internal bool IsConfirmedTarget(SessionRecord row){
+        if(row==null || Current==null || Current.sessions==null)return false;
+        string id=row.TargetId;
+        if(String.IsNullOrWhiteSpace(id))return false;
+        var hosts=Current.hosts??new HostInfo[0];
+        var self=hosts.FirstOrDefault(h=>h.isSelf);
+        string local=self==null?"local":self.id;
+        Func<string,string> host=h=>String.IsNullOrEmpty(h) || h=="local"?local:h;
+        bool rowLocal=row.TargetLocal || (!String.IsNullOrEmpty(row.TargetHost) && row.TargetHost==local);
+        string targetHost=rowLocal?local:row.TargetHost;
+        if(!rowLocal){
+            if(String.IsNullOrEmpty(targetHost))return false;
+            var remote=hosts.FirstOrDefault(h=>h.id==targetHost);
+            if(remote!=null && !remote.online)return false;
+        }
+        foreach(var s in Current.sessions){
+            if(s==null || s.id!=id)continue;
+            bool sLocal=s.hostIsSelf??(String.IsNullOrEmpty(s.hostId) || s.hostId=="local" || s.hostId==local);
+            if(sLocal!=rowLocal)continue;
+            if(rowLocal || host(s.hostId)==targetHost)return true;
+        }
+        return false;
+    }
+    internal SessionRecord Pick(bool onlyAlerts,PulseOptions o,long now,out bool ended,bool retain=false){
         ended=false;
         if(Current==null)return null;
         if(gone.Length>0 && gone[gone.Length-1].Completion.endedAt<=now-1000L*o.CollapseSeconds)
             gone=gone.Where(s=>s.Completion.endedAt>now-1000L*o.CollapseSeconds).ToArray();
         if(jobs.Length>0 && (!onlyAlerts || (o.NotifyWaiting && Waiting>0)))return jobs[0];
-        if(gone.Length>0){ended=true;return gone[0];}
+        if(jobs.Length==0 && History.Length>0 && (gone.Length>0 || retain)){
+            ended=true;return History[0];
+        }
         return onlyAlerts || o.HideIdle?null:new SessionRecord{state="idle"};
     }
 }

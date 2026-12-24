@@ -38,7 +38,7 @@
       },
       "api": 1,
       "script": "./main.js",
-      "permissions": ["sessions.summary", "sessions.content", "workspace.read", "remote.hosts", "requests.answer", "native"],
+      "permissions": ["sessions.summary", "sessions.content", "workspace.read", "bots.manage", "remote.hosts", "requests.answer", "native"],
       "events": ["session.created", "session.started", "session.renamed", "session.archived", "session.unarchived", "session.activityChanged", "session.toolFinished", "session.turnEnded", "session.needsUser", "workspace.changed"],
       "native": {
         "source": "https://github.com/kongshan-zhuyu/kettu-plugins",
@@ -176,6 +176,13 @@
           "key": "hideIdle",
           "type": "boolean",
           "title": "空闲时隐藏",
+          "default": true
+        },
+        {
+          "key": "idleHoverWake",
+          "type": "boolean",
+          "title": "空闲时悬停唤醒",
+          "description": "空闲隐藏后，在原胶囊对应的工作区边缘停留约 0.2 秒查看最近会话。需开启会话列表，且未启用仅提醒模式。",
           "default": true
         },
         {

@@ -1,5 +1,23 @@
 # Kettu Pulse 更新日志
 
+## 1.5.0
+
+### GitHub Release 正文
+
+Kettu Pulse 1.5.0 全面迁移至 Kettu 0.1.98+ 原生托管模式，新增 Bot 树形分组与历史三区、画布内列表滚动、空闲边缘唤醒与行内待处理精确分流，并重构顶边刘海纯阴影渲染。
+
+> **发布说明**：本次通过 GitHub Release 分发正式插件包（ZIP 根目录为 `plugin.json`，不含 `bin/`）与独立资产 `KettuPulse.exe`（由 Kettu 按清单自动下载校验），**不代表 Kettu 社区市场已上线 1.5.0**。
+
+- **Kettu 原生托管与 stdio 协议**　通过 `native.programs` 自动从同仓库 Release 下载、校验（`sha256` + `size`）并托管启动 `KettuPulse.exe`，经 `kettu-pulse-stdio-v1`（UTF-8 无 BOM、LF 分帧）实时同步会话、Bot、主机、审批与设置；移除 1.4 独立启动与手动地址配对流程。
+- **Bot 树形分组与历史三区**　支持 Bot 主会话、子任务以及经只读 `read_bot_work` 核验归属的本机复用项目会话树形归组与独立折叠；最近 3 条、查看更早与运行中「最近结束」区均延续 Bot 树形视觉、独立会话不合并与准确跳转，历史展开态顶部固定提供「返回最近」。
+- **V27 卡片、滚动列表与纯阴影刘海**　升级 V27 暗色半透明玻璃视觉，支持展开列表画布内滚轮滚动、空闲隐藏后边缘悬停唤醒（约 0.2 秒）、15 家 AI 供应商矢量图标与完整托盘控制（查看审批、展开会话、固定展开、临时避让 10 秒、标题隐私开关、演示通知、问题反馈）；顶边贴顶刘海保留顶部唯一一对 13 DIP 凹弧外撇圆肩，阴影改用 96 DPI 纯 `BlurEffect` 无耳缓存并在展开/收起过渡按当前尺寸即时生成，根除实黑外撇三角与横线渗出。
+- **命令审批与行内待处理精确分流**　请求身份（`request.id` + 一次性 48 位令牌 + 5 分钟 TTL）与会话归属分离；合规单步 `execute` 请求（最多 20 条路径、单路径 512 字符，安全清理异常标题而不误丢合规请求）直接提供「拒绝」「允许一次」与打开 Kettu 入口，绝不提供始终允许或自动批准，无路径时隐藏路径区块，保留 300ms 武装与 `Enter`/`Space` 拦截。点击行内「去处理 / 去审批」（含 Bot 主会话自身等待高亮与行内入口）仅唯一命中本机核验卡时打开对应审批卡，否则给出明确反馈抽屉并优先尝试定位该会话（子会话不可独立打开时尝试定位准确父会话）；抽屉变矮后不因静止光标被动关闭，迟到的本行核验卡保持可达且不被 `CheckAutoOpenApprovals` 静默消费或抢错卡；结构化布局确定性命中避免无关同步打断点击或闪烁提示。
+- **默认隐私与权限透明**　本机灵动岛默认显示会话标题与活动详情（`showTitles: true`，一并允许显示转发审批卡）及多会话列表（`showSessions: true`），回复预览默认关闭（`preview: false`）。在插件设置中关闭标题会同步隐藏标题、步骤、活动详情、预览、结束标题及通知正文并清除待处理审批卡；仅在托盘关闭（`%LOCALAPPDATA%\KettuPulse\show-titles.txt`）时审批卡仍保留命令与路径。新增 `workspace.read`、`bots.manage`（仅只读 `read_bot_work` 提取关联 ID 与轮次时间，不保存或转发提示词、摘要与正文）、`remote.hosts` 与 `native` 权限。
+
+**发布资产与安装说明**　正式插件包 ZIP 根目录直接为 `plugin.json` 且不含 `bin/`；[KettuPulse.exe](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.0/KettuPulse.exe) 作为同仓库 `kettu-pulse-v1.5.0` Release 的独立资产发布（由 GitHub Actions `windows-2022` 构建并附带构建证明，EXE 未加 Windows 数字签名），安装插件后由 Kettu 按清单 `url`/`sha256`/`size` 自动下载校验，亦可对照 [SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.0/SHA256SUMS.txt) 或 `gh attestation verify` 核验。本地解压安装建议固定目录（如 `%LOCALAPPDATA%\Programs\KettuPulse\plugin`）；开发者本地调试时可临时改用 `path: "./bin/KettuPulse.exe"`。
+
+**升级与回退**　从 1.4 升级前，请先在 Kettu 主窗口处理完未决请求，右键退出旧版托盘程序（1.4 与 1.5 共用 `Local\KettuPulse.Desktop.v1` 互斥体，且协议不互通），备份旧插件目录与旧 EXE 后停用/移除 1.4 插件，再安装 1.5.0 并审阅权限。如需回退至 1.4.0，请先在 Kettu 停用或卸载 1.5.0 插件（确认托管进程已退出），再恢复备份的 1.4.0 插件与独立程序。详见 [README](README.md) 与 [插件说明](plugins/kettu-pulse/README.md)。
+
 ## 1.4.0
 
 ### GitHub Release 正文

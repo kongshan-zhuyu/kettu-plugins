@@ -1,0 +1,40 @@
+name: Build Kettu Pulse Windows x64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  build-win-x64:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run plugin unit tests
+        run: node --test plugins/kettu-pulse/main.test.js
+
+      - name: Build and verify Windows x64 companion
+        shell: powershell
+        run: '& .\windows\kettu-pulse\build.ps1'
+
+      - name: Attest KettuPulse.exe build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: windows/kettu-pulse/out/KettuPulse.exe
+
+      - name: Upload KettuPulse.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pulse-win-x64
+          path: windows/kettu-pulse/out/KettuPulse.exe
+          if-no-files-found: error

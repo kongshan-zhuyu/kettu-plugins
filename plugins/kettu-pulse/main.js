@@ -5,7 +5,7 @@ const defaults = {
   style: 'pill', size: 'normal', capsuleMode: 'classic', capsuleMotion: true,
   bandBrightness: '100', flowSpeed: '100', opacity: '100', bottom: false,
   align: 'center', monitor: 'primary', hoverExpand: true, collapseSeconds: '6',
-  hideIdle: true, hideFullscreen: false, onlyAlerts: false, notifyWaiting: true,
+  hideIdle: true, idleHoverWake: true, hideFullscreen: false, onlyAlerts: false, notifyWaiting: true,
   notifyEnd: true, sound: false, showModel: true, showDuration: true,
   showPlan: true, showSessions: true, showSource: true, showTitles: true, preview: false
 }
@@ -24,33 +24,333 @@ async function readSettings() {
 }
 
 const notices = [], recentDone = []
-let previousOwner
+let previousOwner, previousCompletedOwner, lastSelfId = 'local'
+const activeTurnOwners = new Map()
 let previews = new Map()
 let sequence = 0
-function recordEnd({ session, outcome }) {
-  const endedAt = session.lastTurn?.endedAt ?? Date.now()
+// Only send public icon keys. Account-qualified ids and custom names stay in Kettu.
+const publicAgents = new Set(['codex', 'claude', 'gemini', 'antigravity', 'cursor', 'copilot',
+  'opencode', 'deepseek', 'qwen', 'kimi', 'zhipu', 'minimax', 'grok', 'cline', 'devin'])
+function publicAgent(value) {
+  if (typeof value !== 'string') return null
+  const key = value.split('~', 1)[0].trim().toLowerCase()
+  if (key === 'claude-code') return 'claude'
+  if (key === 'github-copilot' || key === 'githubcopilot') return 'copilot'
+  if (key === 'glm') return 'zhipu'
+  return publicAgents.has(key) ? key : null
+}
+
+function normalizedOrigin(value) {
+  return typeof value === 'string' && origins.includes(value) ? value : null
+}
+
+function recordEnd({ session, outcome }, restored = false, completedOwner = previousCompletedOwner) {
+  const timestamp = session.lastTurn?.endedAt
+  const timeUnknown = !Number.isSafeInteger(timestamp) || timestamp <= 0
+  // Receipt time can drive expiry, but must not be displayed as the host's end time.
+  const endedAt = timeUnknown ? Date.now() : timestamp
   // Archiving a parent can remove the whole chain before the next list call.
-  const bot = previousOwner?.(session.id, session.origin, session.parentId)
+  const hostId = session.hostId ?? null
+  const effectiveHost = hostId ?? lastSelfId
+  const origin = normalizedOrigin(session.origin)
+  const turnKey = session.id ? hostKey(effectiveHost, session.id) : null
+  let bot
+  if (restored) {
+    const structural = previousOwner?.(session.id, origin, session.parentId, effectiveHost, false)
+    const matched = completedOwner?.(session.id, origin, session.parentId, effectiveHost, endedAt, outcome, timeUnknown)
+    if (matched === null || (structural && matched && structural.id !== matched.id)) bot = null
+    else bot = structural ?? matched
+  } else {
+    const structural = previousOwner?.(session.id, origin, session.parentId, effectiveHost, false)
+    let liveBot
+    if (turnKey && activeTurnOwners.has(turnKey)) {
+      const observed = activeTurnOwners.get(turnKey)
+      activeTurnOwners.delete(turnKey)
+      if (observed?.bot && (observed.turnStartedAt == null || session.turnStartedAt == null || observed.turnStartedAt === session.turnStartedAt)) {
+        liveBot = observed.bot
+      }
+    } else if (origin === 'bot_work' || origin === 'subagent') {
+      liveBot = previousOwner?.(session.id, origin, session.parentId, effectiveHost, true)
+    }
+    const matched = completedOwner?.(session.id, origin, session.parentId, effectiveHost, endedAt, outcome, timeUnknown)
+    if (matched === null || (structural && matched && structural.id !== matched.id)) bot = null
+    else if (structural && liveBot && structural.id !== liveBot.id) bot = null
+    else if (liveBot && matched && liveBot.id !== matched.id) bot = null
+    else bot = structural ?? liveBot ?? matched
+  }
+  const old = session.id ? recentDone.findIndex(d => d.sessionId === session.id && d.hostId === hostId) : -1
+  if (old >= 0) {
+    if (recentDone[old].endedAt > endedAt || (restored && recentDone[old].endedAt === endedAt)) return
+    recentDone.splice(old, 1)
+  }
   recentDone.unshift({
+    hostId,
     id: 'turn-' + endedAt + '-' + ++sequence, sessionId: session.id,
-    origin: session.origin, parentId: session.parentId, title: session.title || '',
-    outcome, endedAt, botId: bot?.id ?? null, botName: bot?.name ?? ''
+    agent: publicAgent(session.agent), origin, parentId: session.parentId ?? null, title: session.title || '',
+    outcome, endedAt, timeUnknown, restored, botId: bot?.id ?? null, botName: bot?.name ?? ''
   })
+  recentDone.sort((a, b) => b.endedAt - a.endedAt)
   if (recentDone.length > 12) recentDone.pop()
 }
 
-function groupByBot(bots, sessions) {
-  const owners = new Map(bots.filter(b => b.sessionId).map(b => [b.sessionId, b]))
-  const parents = new Map(sessions.map(s => [s.id, s.parentId]))
-  return (id, origin, parentId) => {
-    if (origin === 'bot_main') return owners.get(id)
-    if (origin !== 'bot_work' && origin !== 'subagent') return
-    const visited = new Set([id])
-    while (parentId && !visited.has(parentId)) {
-      if (owners.has(parentId)) return owners.get(parentId)
-      visited.add(parentId)
-      parentId = parents.get(parentId)
+const activeWorkStatuses = new Set(['running', 'waiting_user'])
+const completedWorkStatuses = new Set(['delivered', 'failed', 'cancelled', 'canceled', 'completed', 'error', 'stopped'])
+const completedSkewAfterEndMs = 2000
+const completedMaxFinalizationMs = 60000
+const completedNoCreatedMaxLagMs = 5000
+const workCacheTtlMs = 15000
+const workMaxAgeMs = 86400000
+const activeAttention = new Set([
+  'permission', 'question', 'elicitation', 'file_access', 'app', 'origin',
+  'waiting', 'auth_required', 'sign_in', 'plan', 'decision', 'step'
+])
+const activeStates = new Set(['running', 'starting', 'waiting', 'awaiting_permission', 'auth_required', 'sign_in'])
+
+function isActiveSession(s) {
+  return (!!s.doing && s.state !== 'closed') ||
+    (typeof s.waiting === 'number' ? s.waiting > 0 : !!s.waiting && s.waiting !== 'none' && s.waiting !== 'false') ||
+    (s.state !== 'closed' && activeAttention.has(s.attention)) ||
+    activeStates.has(s.state)
+}
+
+function isCompletedCandidate(session, now) {
+  const turn = session?.lastTurn
+  return !!session?.id && ['ready', 'closed', 'failed'].includes(session.state) &&
+    session.turnStartedAt == null && !session.doing && !(session.waiting > 0) && session.attention !== 'permission' &&
+    Number.isSafeInteger(turn?.endedAt) && turn.endedAt > 0 && turn.endedAt <= now &&
+    typeof turn.outcome === 'string' && !!turn.outcome
+}
+
+function isLocalHost(hostId, selfId) {
+  return hostId == null || hostId === '' || hostId === 'local' || hostId === selfId
+}
+
+function hostKey(hostId, sessionId) {
+  const h = typeof hostId === 'string' && hostId ? hostId : 'local'
+  return h.length + ':' + h + sessionId
+}
+
+function workOutcomeMatches(status, outcome) {
+  const o = typeof outcome === 'string' ? outcome.trim().toLowerCase() : ''
+  if (!o) return false
+  if (status === 'delivered' || status === 'completed') {
+    return !['cancelled', 'canceled', 'failed', 'error', 'stopped', 'interrupted'].includes(o)
+  }
+  if (status === 'failed' || status === 'error') {
+    return o === 'failed' || o === 'error'
+  }
+  if (status === 'cancelled' || status === 'canceled' || status === 'stopped') {
+    return o === 'cancelled' || o === 'canceled' || o === 'stopped' || o === 'interrupted'
+  }
+  return false
+}
+
+function workMatchesTurn(req, endedAt, outcome) {
+  if (!Number.isSafeInteger(endedAt) || endedAt <= 0) return false
+  if (!Number.isSafeInteger(req.endedAt) || req.endedAt <= 0) return false
+  if (!workOutcomeMatches(req.status, outcome)) return false
+  const hasCreated = req.createdAt != null
+  if (hasCreated && endedAt < req.createdAt) return false
+  if (req.startedAt != null && endedAt < req.startedAt) return false
+  const diff = req.endedAt - endedAt
+  const maxLag = hasCreated ? completedMaxFinalizationMs : completedNoCreatedMaxLagMs
+  if (req.status === 'delivered' || req.status === 'completed') {
+    return diff >= 0 && diff <= maxLag
+  }
+  return diff >= -completedSkewAfterEndMs && diff <= maxLag
+}
+
+// Extract only non-conflicting local (sessionId -> Bot) active mappings and
+// turn-verifiable completed request metadata from read_bot_work.
+// Strictly ignores remote targets, archived/superseded/queued requests,
+// and never retains or forwards prompt, summary, title, projectPath or text.
+function resolveWorkData(bots, workReplies, selfId, visibleLocalIds, knownLocalIds, now) {
+  const byId = new Map(bots.map(b => [b.id, b]))
+  const activeOwners = new Map()
+  const completedBySession = new Map()
+  for (const { botId, requests } of workReplies) {
+    const bot = byId.get(botId)
+    if (!bot || !Array.isArray(requests)) return { activeOwners: new Map(), completedBySession: new Map() }
+    for (const req of requests) {
+      if (!req || typeof req !== 'object' || req.botId !== botId) continue
+      if (typeof req.sessionId !== 'string' || !req.sessionId || req.sessionId.trim() !== req.sessionId || req.sessionId.length > 200) continue
+      if (!isLocalHost(req.targetHostId, selfId)) continue
+      if (req.supersededBy || req.archivedAt != null) continue
+      const status = typeof req.status === 'string' ? req.status.trim().toLowerCase() : ''
+      if (req.endedAt == null && activeWorkStatuses.has(status)) {
+        if (!visibleLocalIds.has(req.sessionId)) continue
+        if (typeof req.updatedAt === 'number' && req.updatedAt > 0 && now - req.updatedAt > workMaxAgeMs) continue
+        if (!activeOwners.has(req.sessionId)) activeOwners.set(req.sessionId, bot)
+        else if (activeOwners.get(req.sessionId)?.id !== bot.id) activeOwners.set(req.sessionId, null)
+      } else if (completedWorkStatuses.has(status) && Number.isSafeInteger(req.endedAt) && req.endedAt > 0) {
+        if (!knownLocalIds.has(req.sessionId)) continue
+        const entry = {
+          bot,
+          status,
+          createdAt: Number.isSafeInteger(req.createdAt) && req.createdAt > 0 ? req.createdAt : null,
+          startedAt: Number.isSafeInteger(req.startedAt) && req.startedAt > 0 ? req.startedAt : null,
+          endedAt: req.endedAt
+        }
+        let list = completedBySession.get(req.sessionId)
+        if (!list) {
+          list = []
+          completedBySession.set(req.sessionId, list)
+        }
+        list.push(entry)
+      }
     }
+  }
+  return { activeOwners, completedBySession }
+}
+
+function makeCompletedOwner(bots, sessions, selfId, activeOwners, completedBySession) {
+  const mainOwners = new Map(bots.filter(b => b.sessionId).map(b => [b.sessionId, b]))
+  const parents = new Map(sessions.map(s => [hostKey(s.hostId ?? selfId, s.id), s.parentId]))
+  function matchDirect(id, endedAt, outcome, isDescendant) {
+    const list = completedBySession.get(id)
+    if (!list || !list.length) return undefined
+    let found
+    for (const req of list) {
+      let ok
+      if (!isDescendant) {
+        ok = workMatchesTurn(req, endedAt, outcome)
+      } else {
+        const start = req.startedAt ?? req.createdAt
+        ok = start != null && endedAt >= start && endedAt <= req.endedAt
+      }
+      if (!ok) continue
+      if (!found) found = req.bot
+      else if (found.id !== req.bot.id) return null
+    }
+    return found
+  }
+  return (id, origin, parentId, hostId, endedAt, outcome, timeUnknown) => {
+    if (!id || origin === 'bot_main' || timeUnknown || !Number.isSafeInteger(endedAt) || endedAt <= 0) return undefined
+    const effectiveHost = hostId ?? selfId
+    if (!isLocalHost(effectiveHost, selfId)) return undefined
+    const direct = matchDirect(id, endedAt, outcome, false)
+    if (direct === null) return null
+    let chained
+    if (origin === 'bot_work' || origin === 'subagent') {
+      const visited = new Set([id])
+      let cur = parentId
+      while (cur && !visited.has(cur)) {
+        if (mainOwners.has(cur)) { chained = mainOwners.get(cur); break }
+        if (activeOwners.has(cur)) {
+          const act = activeOwners.get(cur)
+          if (act === null) return null
+          chained = act
+          break
+        }
+        const comp = matchDirect(cur, endedAt, outcome, true)
+        if (comp === null) return null
+        if (comp) { chained = comp; break }
+        visited.add(cur)
+        cur = parents.get(hostKey(effectiveHost, cur))
+      }
+    }
+    if (direct && chained && direct.id !== chained.id) return null
+    return direct ?? chained
+  }
+}
+
+let workDirty = true
+let workCache = { at: 0, sig: '', data: { activeOwners: new Map(), completedBySession: new Map() } }
+
+function resetWorkCache() {
+  workDirty = true
+  workCache = { at: 0, sig: '', data: { activeOwners: new Map(), completedBySession: new Map() } }
+}
+
+async function readWorkData(bots, source, selfId, baseOwner, generation) {
+  const now = Date.now()
+  const visibleLocalIds = new Set()
+  const knownLocalIds = new Set()
+  const unattributedActiveIds = []
+  const unattributedCompletedKeys = new Set()
+  for (const s of source) {
+    if (!s.id || !isLocalHost(s.hostId, selfId)) continue
+    visibleLocalIds.add(s.id)
+    knownLocalIds.add(s.id)
+    if (isActiveSession(s) && !baseOwner(s.id, s.origin, s.parentId, s.hostId ?? selfId, false)) {
+      unattributedActiveIds.push(s.id)
+    } else if (isCompletedCandidate(s, now) && s.origin !== 'bot_main' &&
+        !baseOwner(s.id, s.origin, s.parentId, s.hostId ?? selfId, false)) {
+      unattributedCompletedKeys.add(s.id + '@' + s.lastTurn.endedAt)
+    }
+  }
+  for (const item of recentDone) {
+    if (!item.sessionId || !isLocalHost(item.hostId, selfId)) continue
+    knownLocalIds.add(item.sessionId)
+    if (!item.timeUnknown && item.origin !== 'bot_main' && item.botId == null &&
+        !baseOwner(item.sessionId, item.origin, item.parentId, item.hostId ?? selfId, false)) {
+      unattributedCompletedKeys.add(item.sessionId + '@' + item.endedAt)
+    }
+  }
+  if (!bots.length || (!unattributedActiveIds.length && !unattributedCompletedKeys.size)) {
+    resetWorkCache()
+    return { activeOwners: new Map(), completedBySession: new Map() }
+  }
+  unattributedActiveIds.sort()
+  const completedSig = [...unattributedCompletedKeys].sort().join(',')
+  const sig = bots.map(b => b.id + ':' + (b.working ?? 0) + ':' + (b.needsUser ?? 0)).join('|') +
+    '#' + unattributedActiveIds.join(',') + '#' + completedSig
+  if (!workDirty && workCache.sig === sig && now >= workCache.at && now - workCache.at < workCacheTtlMs) {
+    return workCache.data
+  }
+  const listed = await optional('tools.list')
+  if (generation !== epoch || !listed?.tools?.some(t => t?.name === 'read_bot_work')) {
+    resetWorkCache()
+    return { activeOwners: new Map(), completedBySession: new Map() }
+  }
+  const replies = []
+  for (let i = 0; i < bots.length && generation === epoch; i += 4) {
+    const batch = await Promise.all(bots.slice(i, i + 4).map(async b => {
+      const res = await optional('tools.call', 'read_bot_work', { botId: b.id })
+      if (!res || res.failed || !Array.isArray(res.data?.requests)) return null
+      return { botId: b.id, requests: res.data.requests }
+    }))
+    if (batch.some(item => item === null)) {
+      resetWorkCache()
+      return { activeOwners: new Map(), completedBySession: new Map() }
+    }
+    replies.push(...batch)
+  }
+  if (generation !== epoch) return { activeOwners: new Map(), completedBySession: new Map() }
+  const data = resolveWorkData(bots, replies, selfId, visibleLocalIds, knownLocalIds, Date.now())
+  workDirty = false
+  workCache = { at: Date.now(), sig, data }
+  return data
+}
+
+function groupByBot(bots, sessions, selfId = 'local', directOwners = new Map()) {
+  const owners = new Map(bots.filter(b => b.sessionId).map(b => [b.sessionId, b]))
+  const parents = new Map(sessions.map(s => [hostKey(s.hostId ?? selfId, s.id), s.parentId]))
+  return (id, origin, parentId, hostId = null, allowDirect = true) => {
+    if (origin === 'bot_main') return owners.get(id)
+    const effectiveHost = hostId ?? selfId
+    const local = isLocalHost(effectiveHost, selfId)
+    const hasDirect = allowDirect && local && directOwners.has(id)
+    const direct = hasDirect ? directOwners.get(id) : undefined
+    if (hasDirect && direct === null) return
+    let chained
+    if (origin === 'bot_work' || origin === 'subagent') {
+      const visited = new Set([id])
+      let cur = parentId
+      while (cur && !visited.has(cur)) {
+        if (owners.has(cur)) { chained = owners.get(cur); break }
+        if (local && directOwners.has(cur)) {
+          const ancestor = directOwners.get(cur)
+          if (ancestor === null) return
+          chained = ancestor
+          break
+        }
+        visited.add(cur)
+        cur = parents.get(hostKey(effectiveHost, cur))
+      }
+    }
+    if (direct && chained && direct.id !== chained.id) return
+    return direct ?? chained
   }
 }
 
@@ -62,7 +362,7 @@ async function snapshot(settings, generation) {
   ])
   const source = (list?.sessions || []).slice(0, 50)
   const bots = (workspace?.bots || []).map(b => ({
-    id: b.id, name: b.name, handle: b.handle, agent: b.agent, state: b.state,
+    id: b.id, name: b.name, handle: b.handle, agent: publicAgent(b.agent), state: b.state,
     working: b.working, needsUser: b.needsUser, sessionId: b.sessionId ?? null
   }))
   const hosts = (machines || []).map(h => ({
@@ -73,15 +373,33 @@ async function snapshot(settings, generation) {
     hosts.unshift({ id: 'local', name: '本机', platform: 'win32', online: true, isSelf: true })
   }
   const self = hosts.find(h => h.isSelf)
-  const owner = groupByBot(bots, source)
+  lastSelfId = self.id
+  const baseOwner = groupByBot(bots, source, self.id)
+  const { activeOwners, completedBySession } = await readWorkData(bots, source, self.id, baseOwner, generation)
+  if (generation !== epoch) return
+  const owner = activeOwners.size ? groupByBot(bots, source, self.id, activeOwners) : baseOwner
+  const completedOwner = completedBySession.size || activeOwners.size
+    ? makeCompletedOwner(bots, source, self.id, activeOwners, completedBySession)
+    : undefined
   const visible = text => settings.showTitles && typeof text === 'string' ? text : ''
   const sessions = source.map(s => {
     const { plan, activity } = s
     const host = hosts.find(h => h.id === s.hostId)
+    const active = isActiveSession(s)
+    const resolved = owner(s.id, s.origin, s.parentId, s.hostId ?? self.id, active)
+    if (s.id) {
+      const key = hostKey(s.hostId ?? self.id, s.id)
+      if (active) {
+        if (resolved) activeTurnOwners.set(key, { bot: resolved, turnStartedAt: s.turnStartedAt ?? null })
+        else activeTurnOwners.delete(key)
+      } else {
+        activeTurnOwners.delete(key)
+      }
+    }
     return {
       id: s.id, title: visible(s.title), origin: s.origin, parentId: s.parentId ?? null,
-      botId: owner(s.id, s.origin, s.parentId)?.id ?? null, projectName: s.projectName ?? null,
-      agent: s.agent, model: s.model ?? null, state: s.state, doing: s.doing ?? null,
+      botId: resolved?.id ?? null, projectName: s.projectName ?? null,
+      agent: publicAgent(s.agent), model: s.model ?? null, state: s.state, doing: s.doing ?? null,
       attention: s.attention ?? 'none', waiting: s.waiting ?? 0,
       plan: plan ? { done: plan.done, total: plan.total, current: plan.current ?? null, step: visible(plan.step) } : null,
       activity: activity ? { kind: activity.kind, title: visible(activity.title), detail: visible(activity.detail) } : null,
@@ -111,19 +429,62 @@ async function snapshot(settings, generation) {
   if (generation !== epoch) return
   previews = nextPreviews
   previousOwner = owner
-  const done = recentDone.map(item => {
-    const bot = owner(item.sessionId, item.origin, item.parentId)
-    if (bot) {
-      item.botId = bot.id
-      item.botName = bot.name
+  previousCompletedOwner = completedOwner
+  // A reload can first see only running sessions. Reconcile newer completed turns on
+  // subsequent snapshots too, without replaying alerts or deleting missing entries.
+  if (source.length) {
+    const now = Date.now()
+    for (const session of source) {
+      if (!isCompletedCandidate(session, now)) continue
+      if (recentDone.length === 12 && session.lastTurn.endedAt <= recentDone[11].endedAt) continue
+      recordEnd({ session, outcome: session.lastTurn.outcome }, true, completedOwner)
     }
-    const { id, sessionId, botId, botName, title, outcome, endedAt } = item
-    return { id, sessionId, botId, botName, title: visible(title), outcome, endedAt }
+  }
+  const botsById = new Map(bots.map(b => [b.id, b]))
+  const done = recentDone.map(item => {
+    const effHost = item.hostId ?? self.id
+    const structural = owner(item.sessionId, item.origin, item.parentId, effHost, false)
+    const matched = completedOwner?.(item.sessionId, item.origin, item.parentId, effHost, item.endedAt, item.outcome, item.timeUnknown)
+    if (matched === null || (structural && matched && structural.id !== matched.id)) {
+      item.botId = null
+      item.botName = ''
+    } else if (structural) {
+      item.botId = structural.id
+      item.botName = structural.name
+    } else if (item.botId == null && matched) {
+      item.botId = matched.id
+      item.botName = matched.name
+    } else if (item.botId != null && botsById.has(item.botId)) {
+      item.botName = botsById.get(item.botId).name
+    }
+    const { id, sessionId, origin, botId, botName, agent, title, outcome, endedAt } = item
+    return {
+      id, sessionId, hostId: effHost, origin: normalizedOrigin(origin),
+      botId, botName, agent, title: visible(title), outcome, endedAt,
+      restored: item.restored, timeUnknown: item.timeUnknown
+    }
   })
   const at = Date.now()
   pruneCards(at)
   const approvals = settings.showTitles
-    ? [...cards.values()].filter(c => c.token).slice(0, batchSize) : []
+    ? [...cards.values()].filter(c => c.token).slice(0, batchSize).map(c => {
+      let verified = false
+      let sid = null
+      if (c.claimedSessionId) {
+        const matches = source.filter(s => s.id === c.claimedSessionId && isLocalHost(s.hostId, self.id))
+        if (matches.length === 1) {
+          verified = true
+          sid = c.claimedSessionId
+        }
+      }
+      c.verifiedSession = verified
+      c.sessionId = sid
+      return {
+        id: c.id, title: c.title, tool: c.tool, kind: c.kind, command: c.command,
+        paths: c.paths, verifiedSession: c.verifiedSession, sessionId: c.sessionId,
+        expiresAt: c.expiresAt, token: c.token
+      }
+    }) : []
   const alerts = notices.filter(n => at >= n.at && at - n.at <= 15000).map(n => ({
     id: n.id, kind: n.kind, title: visible(n.title) || n.fallback, body: visible(n.body), at: n.at
   }))
@@ -159,9 +520,20 @@ function complete(s, max) {
   return typeof s === 'string' && s.trim() && s.length <= max &&
     !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029…]|\.\.\.\s*$/u.test(s) && !sensitive.test(s)
 }
-function approvalTitle(s) {
-  return complete(s, 200) && s === s.trim().replace(/\s+/g, ' ') &&
-    !/https?:\/\/|[a-z]:[\\/]|\\\\|[\w.+-]+@[\w.-]+\./i.test(s)
+// Kettu 0.1.101 clips channel.notice.title to 200 chars with '…' and forwards raw session titles
+// that may contain extra spaces, paths, URLs or sensitive text. Sanitize display titles to ''
+// when unsafe instead of dropping a compliant single-step execute approval request.
+function sanitizeApprovalTitle(s) {
+  if (typeof s !== 'string' || /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(s)) return ''
+  const clean = s.trim().replace(/ +/g, ' ')
+  if (!clean || clean.length > 200 ||
+      /https?:\/\/|[a-z]:[\\/]|\\\\|[\w.+-]+@[\w.-]+\./i.test(clean) || sensitive.test(clean)) return ''
+  return clean
+}
+function normalizeApprovalTool(s) {
+  if (s == null || (typeof s === 'string' && /^[ ]*$/.test(s))) return 'Shell'
+  if (typeof s !== 'string' || !complete(s, 200)) return null
+  return s.trim()
 }
 function redact(s) {
   if (typeof s !== 'string' || !s || /sk-|ghp_|github_pat_|access[-_ ]?key|credential|authorization|cookie|password|token|secret|api[-_ ]?key|bearer|private key|密码|密钥|验证码|口令|:\/\/|[\\/@]|[a-z0-9_=-]{16,}|\d{5}/i.test(s)) return ''
@@ -182,17 +554,32 @@ function pruneCards(now) {
   }
 }
 
-// Never associate a request with a session by title, activity or timing.
+function validSessionId(s) {
+  return typeof s === 'string' && s.length > 0 && s.length <= 200 && s === s.trim() &&
+    s !== '.' && !s.includes('..') && !/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029/\\]/u.test(s)
+}
+function authoritativeSessionId(n, r) {
+  const reqSid = r.sessionId
+  const topSid = n.sessionId
+  if (reqSid != null && topSid != null && reqSid !== topSid) return null
+  const candidate = reqSid ?? topSid
+  return validSessionId(candidate) ? candidate : null
+}
+
+// Never associate a request with a session by title, activity, timing, sole-active heuristic or request ID parsing.
 async function queueRequest(n) {
   const r = n.request
   if (!r || !complete(r.id, 200)) return
   const now = Date.now(), id = r.id, generation = scope
-  const valid = r.kind === 'execute' && approvalTitle(n.title) && complete(r.tool, 200) &&
-    complete(r.command, 2048) && Array.isArray(r.paths) && r.paths.length <= 8 &&
-    r.paths.every(p => complete(p, 256))
+  const tool = normalizeApprovalTool(r.tool)
+  const paths = r.paths == null ? [] : r.paths
+  const valid = r.kind === 'execute' && tool !== null &&
+    complete(r.command, 2048) && Array.isArray(paths) && paths.length <= 20 &&
+    paths.every(p => complete(p, 512))
+  const claimedSessionId = valid ? authoritativeSessionId(n, r) : null
   const fields = valid && {
-    id, title: n.title, tool: r.tool, kind: r.kind, command: r.command,
-    paths: r.paths.slice(), verifiedSession: false, sessionId: null
+    id, title: sanitizeApprovalTitle(n.title), tool, kind: r.kind, command: r.command,
+    paths: paths.slice(), claimedSessionId, verifiedSession: false, sessionId: null
   }
 
   // A conflict must revoke the card before the first await, even during a sync.
@@ -200,8 +587,10 @@ async function queueRequest(n) {
     const previous = cards.get(id)
     if (!previous) return false
     if (!valid || previous.tool !== fields.tool || previous.title !== fields.title ||
-        previous.command !== fields.command || JSON.stringify(previous.paths) !== JSON.stringify(fields.paths)) {
+        previous.command !== fields.command || previous.claimedSessionId !== fields.claimedSessionId ||
+        JSON.stringify(previous.paths) !== JSON.stringify(fields.paths)) {
       cards.delete(id)
+      sent.delete(id)
     }
     return true
   }
@@ -245,9 +634,12 @@ async function answer({ id, token, decision }) {
   const connection = peer
   pruneCards(Date.now())
   const card = cards.get(id)
+  const delivered = sent.get(id)
   let ok = false
-  if (card && sent.has(card) && card.token === token && (decision === 'allow_once' || decision === 'deny')) {
+  if (card && delivered && delivered.card === card && card.token === token && delivered.token === token &&
+      (decision === 'allow_once' || decision === 'deny')) {
     cards.delete(id)
+    sent.delete(id)
     const ack = await optional('requests.answer', { request: id, decision, from: 'Windows Pulse' })
     ok = ack?.request === id && ack.decision === decision
   }
@@ -262,8 +654,8 @@ async function onNotice(n) {
   if (n.kind === 'permission') {
     try { await queueRequest(n) } catch { /* Missing digest: leave the request in Kettu. */ }
   } else if (['planLimits', 'error', 'turnEnded'].includes(n.kind)) {
-    const kind = n.kind === 'planLimits' ? 'limit' : n.kind === 'error' ? 'error' : 'done'
-    const fallback = kind === 'limit' ? '模型额度预警' : kind === 'error' ? '执行出错' : '本轮已完成'
+    const kind = n.kind === 'planLimits' ? 'limit' : n.kind === 'error' ? 'error' : 'ended'
+    const fallback = kind === 'limit' ? '模型额度预警' : kind === 'error' ? '执行出错' : '本轮已结束'
     notices.push({ id: kind + '-' + ++sequence, kind, fallback, title: redact(n.title), body: redact(n.text), at: Date.now() })
     if (notices.length > 8) notices.shift()
   } else return
@@ -297,7 +689,7 @@ function fit(message) {
 }
 
 let settingsPromise
-let online = false, epoch = 0, peer = 0, sent = new Set()
+let online = false, epoch = 0, peer = 0, sent = new Map()
 let timer, expiryTimer, syncing = false, pending = false
 
 function schedule() {
@@ -322,7 +714,16 @@ async function sync() {
     if (!message) return
     await call('native.send', message)
     if (generation !== epoch) return
-    sent = new Set(message.approvals)
+    sent = new Map()
+    for (const wire of message.approvals) {
+      const live = cards.get(wire.id)
+      if (live && live.token === wire.token) {
+        sent.set(wire.id, {
+          card: live, token: wire.token,
+          verifiedSession: wire.verifiedSession, sessionId: wire.sessionId
+        })
+      }
+    }
     // With no other events, expiry still needs to promote the ninth card.
     clearTimeout(expiryTimer)
     if (sent.size) {
@@ -348,23 +749,37 @@ function invalidate() {
 }
 function disconnect() {
   invalidate()
+  resetWorkCache()
+  activeTurnOwners.clear()
+  previousCompletedOwner = undefined
   peer++
   online = false
   previews.clear()
   sent.clear()
 }
 
-for (const name of ['created', 'started', 'renamed', 'archived', 'unarchived', 'activityChanged', 'toolFinished', 'needsUser']) {
+for (const name of ['created', 'started', 'archived', 'unarchived', 'needsUser']) {
+  kettu.on('session.' + name, () => {
+    workDirty = true
+    schedule()
+  })
+}
+for (const name of ['renamed', 'activityChanged', 'toolFinished']) {
   kettu.on('session.' + name, schedule)
 }
 kettu.on('session.turnEnded', event => {
   recordEnd(event)
+  workDirty = true
   schedule()
 })
-kettu.on('workspace.changed', schedule)
+kettu.on('workspace.changed', () => {
+  workDirty = true
+  schedule()
+})
 kettu.on('channel.notice', onNotice)
 kettu.on('settings.changed', change => {
   invalidate()
+  resetWorkCache()
   previews.clear()
   if (!change?.key || change.key === 'showTitles') {
     clearRequests()
