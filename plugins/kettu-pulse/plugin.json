@@ -43,7 +43,15 @@
       "native": {
         "source": "https://github.com/kongshan-zhuyu/kettu-plugins",
         "start": "auto",
-        "programs": [{ "platform": "win32", "arch": "x64", "path": "./bin/KettuPulse.exe" }]
+        "programs": [
+          {
+            "platform": "win32",
+            "arch": "x64",
+            "url": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.0/KettuPulse.exe",
+            "sha256": "7b018d5b820e86f86a104a17e1963d5c86fe177056ed673dab5abfd444430a0e",
+            "size": 501760
+          }
+        ]
       },
       "channels": [{ "id": "pulse", "title": "Windows Pulse · 本机命令审批" }],
       "settings": [

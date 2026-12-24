@@ -87,8 +87,24 @@ function sandbox(values = {}, sessions = []) {
 test('1.5.0 registers synchronously, waits for ready and sends the declared defaults', async () => {
   assert.equal(manifest.version, '1.5.0')
   assert.deepEqual(entry.permissions, ['sessions.summary', 'sessions.content', 'workspace.read', 'bots.manage', 'remote.hosts', 'requests.answer', 'native'])
-  assert.deepEqual(entry.native, { start: 'auto', source: manifest.repository,
-    programs: [{ platform: 'win32', arch: 'x64', path: './bin/KettuPulse.exe' }] })
+  assert.deepEqual(entry.native, {
+    start: 'auto',
+    source: manifest.repository,
+    programs: [{
+      platform: 'win32',
+      arch: 'x64',
+      url: 'https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.0/KettuPulse.exe',
+      sha256: '7b018d5b820e86f86a104a17e1963d5c86fe177056ed673dab5abfd444430a0e',
+      size: 501760
+    }]
+  })
+  const [program] = entry.native.programs
+  assert.equal(Object.hasOwn(program, 'path'), false)
+  assert.equal(Object.hasOwn(program, 'run'), false)
+  assert.match(program.sha256, /^[0-9a-f]{64}$/)
+  assert.ok(Number.isSafeInteger(program.size) && program.size > 0 && program.size <= 209715200)
+  assert.ok(program.url.startsWith(entry.native.source + '/releases/download/kettu-pulse-v1.5.0/'))
+  assert.equal(/[?#]/.test(program.url), false)
   const h = sandbox()
   assert.deepEqual([...h.listeners.keys()].sort(),
     [...entry.events, 'channel.notice', 'settings.changed', 'native.message', 'native.exited'].sort())
