@@ -3,7 +3,7 @@
   "name": "kettu-pulse",
   "displayName": "Kettu Pulse",
   "version": "1.5.0",
-  "description": "Follow sessions and Bots on Windows with Kettu Pulse. Kettu starts the local companion and sends progress, optional previews and command approvals over standard input and output.",
+  "description": "Follow sessions and Bots on Windows with Kettu Pulse. The local capsule shows session titles by default. Hide them in plugin settings or the Windows system tray. Reply previews are off by default. Pulse can also show forwarded command approvals.",
   "author": { "name": "kongshan-zhuyu" },
   "license": "MIT",
   "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.5.0",
@@ -28,7 +28,7 @@
         "zh-CN": {
           "title": "Kettu Pulse",
           "description": "在 Windows 灵动岛查看会话与 Bot 进度、完成提醒和本机命令审批。Kettu 自动启动本机程序，通过标准输入输出同步。",
-          "about": "Kettu 0.1.98 自动启动 Windows x64 程序，按事件同步会话进度、Bot 分组和最近结束的任务。标题默认隐藏，可选择显示标题、脱敏回复预览，并通过 Pulse 频道转达本机命令审批。"
+          "about": "Kettu 0.1.98 自动启动 Windows x64 程序，按事件同步会话进度、Bot 分组和最近结束的任务。本机灵动岛默认显示会话标题，可在插件设置或 Windows 托盘关闭。回复预览默认关闭。Pulse 频道可转达本机命令审批。"
         },
         "en": {
           "title": "Kettu Pulse",
@@ -47,7 +47,7 @@
       },
       "channels": [{ "id": "pulse", "title": "Windows Pulse · 本机命令审批" }],
       "settings": [
-        { "key": "showTitles", "type": "boolean", "title": "显示会话标题与活动详情", "description": "同时允许显示已转发到 Pulse 频道的命令审批。投屏前建议关闭。", "default": false },
+        { "key": "showTitles", "type": "boolean", "title": "显示会话标题与活动详情", "description": "默认本机显示；同时允许显示已转发到 Pulse 频道的命令审批。投屏前建议关闭。", "default": true },
         { "key": "preview", "type": "boolean", "title": "展开时预览脱敏回复（需开启标题，仍可能含隐私）", "default": false },
         {
           "key": "style",

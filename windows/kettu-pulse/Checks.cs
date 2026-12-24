@@ -169,6 +169,8 @@ class Checks {
         }};
         Check(new SessionGroups(cycle).Independent.Count==2,"cyclic parents remain independent");
         long now=NativeStdio.NowMs;
+        var defaults=new PulseOptions();
+        Check(defaults.ShowTitles && defaults.ShowSessions && !defaults.Preview,"titles and sessions on, reply previews off by default");
         var countFrames=new List<string>();
         foreach(int count in new[]{2,0}){
             countFrames.Add(json.Serialize(new {
@@ -361,7 +363,7 @@ partial class Pulse {
     void CheckCards(){
         var card=new ApprovalCard{id="a",token="one",title="秘密标题",command="echo 1",tool="shell",
             paths=new[]{"src"},expiresAt=NativeStdio.NowMs+60000};
-        var frame=new PulseSync{approvals=new[]{card}};
+        var frame=new PulseSync{settings=new PulseOptions{ShowTitles=false},approvals=new[]{card}};
         ApplySync(frame);
         CheckAutoOpenApprovals();
         Checks.Check(Present(3,false) && approvalOpen && !CollectText(approvalHost).Contains(card.title),"inline approval respects title privacy");

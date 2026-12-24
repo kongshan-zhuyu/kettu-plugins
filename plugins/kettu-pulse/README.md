@@ -6,10 +6,12 @@ Kettu Pulse 在 Windows 灵动岛显示会话状态、Bot 分组、计划进度�
 
 在 Kettu 的插件设置中调整胶囊外观、尺寸、位置、动效、提醒和展开内容。
 
-- 默认隐藏标题、计划步骤文字、活动标题和参数、回复预览、最近结束的任务标题及通知正文。状态、计划计数、项目名、Bot、智能体、模型和主机名称仍会发送给本机程序。展示偏好只控制界面显示。
+- 本机灵动岛默认显示会话标题与活动详情，展开时默认显示多会话列表。回复预览默认关闭。可在插件设置或 Windows 托盘关闭标题显示。在插件设置中关闭后，插件会隐藏标题、计划步骤文字、活动标题和参数、回复预览、最近结束的任务标题及通知正文。状态、计划计数、项目名、Bot、智能体、模型和主机名称仍会发送给本机程序。展示偏好只控制界面显示。
 - 「显示会话标题与活动详情」会一并允许显示审批卡。只有同时开启「展开时预览脱敏回复」时，插件才在同步时读取每个列出会话的最近一轮，过滤敏感内容后最多保留 64 个 UTF-16 代码单元。标题、活动详情、命令和路径可能包含工作内容，过滤也可能遗漏隐私，投屏前请关闭标题。
 - 要转达命令审批，请在 Kettu 中将权限通知发往「Windows Pulse · 本机命令审批」频道。只接受宿主提供的完整单步执行请求。频道没有经过验证的会话标识，无法通过同名标题确认来源。请核对命令和路径，有疑问时回到 Kettu 处理。
-- 每条请求从首次收到起最多有效 5 分钟，只能允许一次或拒绝。插件在内存保留 64 张卡，每批最多显示 8 张。队列满时另存最多 256 条摘要，需宿主重投原通知才能补入。关闭标题会清除待处理卡。冲突、过期、重复、疑似截断或含敏感字段的请求请回 Kettu 核实。答复失败不会自动重试。
+- 每条请求从首次收到起最多有效 5 分钟，只能允许一次或拒绝。插件在内存保留 64 张卡，每批最多显示 8 张。队列满时另存最多 256 条摘要，需宿主重投原通知才能补入。在插件设置中关闭标题会清除待处理卡。仅在托盘关闭时，审批卡仍显示命令和路径。冲突、过期、重复、疑似截断或含敏感字段的请求请回 Kettu 核实。答复失败不会自动重试。
+
+The local Windows capsule shows session titles and activity details by default. The expanded session list is on by default. Reply previews are off. Hide titles in plugin settings or the Windows system tray. Turning titles off in plugin settings also clears pending approval cards. The tray switch alone leaves commands and paths visible on approval cards.
 
 | 权限 | 用途 |
 | --- | --- |

@@ -94,6 +94,9 @@ test('1.5.0 registers synchronously, waits for ready and sends the declared defa
   await h.advance(5000)
   assert.equal(h.messages.length, 0)
   await h.ready()
+  assert.equal(h.last().settings.showTitles, true)
+  assert.equal(h.last().settings.showSessions, true)
+  assert.equal(h.last().settings.preview, false)
   assert.deepEqual(h.last(), {
     type: 'sync', at: h.now(), protocol: 1, sessions: [], recentDone: [], approvals: [], notices: [],
     settings: Object.fromEntries(entry.settings.map(s => [s.key, s.default])),
@@ -152,7 +155,7 @@ test('activity bursts merge, settings sync immediately, exit cancels sends until
 
 test('titles off suppresses free text, approval details and preview reads', async () => {
   const row = { ...session('s'), project: '内部路径', background: { detail: '内部任务' } }
-  const h = sandbox({ preview: true }, [row])
+  const h = sandbox({ showTitles: false, preview: true }, [row])
   h.emit('session.turnEnded', { session: row, outcome: 'end_turn' })
   for (const kind of ['planLimits', 'turnEnded', 'error']) {
     await h.notice({ channel: 'pulse', kind, title: '内部标题', text: '内部正文' })

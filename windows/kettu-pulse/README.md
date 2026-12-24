@@ -21,4 +21,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\kettu-pulse\bu
 - `MonitorState.Groups.Bots` 按 Bot 组织主会话和子项。`BotGroup.Visible(true)` 折叠普通子项并保留待处理项。`Groups.Independent` 和 `Current.recentDone` 分别提供独立会话及最近结束记录。当前胶囊仍按待处理、运行、结束排列。
 - `Pulse.Present` 准备展示数据，`Pulse.cs` 的 `Capsule` 执行绘制，`Appearance.cs` 控制外观。运行时保持固定透明画布，悬停过渡在画布内完成。
 - `PulseActions.cs` 处理审批。仅当 `verifiedSession` 为真且会话 ID 唯一时，卡片才可归属到会话。换卡或内容改变后等待 300 毫秒，仅接受同一按钮的鼠标左键按下和松开。决定通过 `approval_decision` 发送，按 ID 与令牌匹配 `approval_result`。
-- 设置来自 `sync.settings`。标题默认关闭，插件允许且托盘本地开关允许时才可显示。托盘沿用 `%LOCALAPPDATA%\KettuPulse\show-titles.txt`，关闭后隐藏标题、计划正文、预览和通知正文。审批仍展示用于核对的命令和路径。
+- 设置来自 `sync.settings`。本机灵动岛默认显示会话标题与活动详情，展开时默认显示多会话列表。回复预览默认关闭。可在插件设置或 Windows 托盘关闭标题显示。在插件设置中关闭标题会清除待处理的审批卡。托盘沿用 `%LOCALAPPDATA%\KettuPulse\show-titles.txt`，关闭后隐藏标题、计划正文、预览和通知正文。仅在托盘关闭时，审批卡仍显示用于核对的命令和路径。
+- The local Windows capsule shows session titles and activity details by default. The expanded session list is on by default. Reply previews are off. Hide titles in plugin settings or the Windows system tray. Turning titles off in plugin settings also clears pending approval cards. The tray switch alone leaves commands and paths visible on approval cards.

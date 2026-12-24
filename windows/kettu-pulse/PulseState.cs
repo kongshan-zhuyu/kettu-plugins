@@ -9,7 +9,7 @@ sealed class PulseOptions {
     public int BandBrightness=100,FlowSpeed=100,Opacity=100,CollapseSeconds=6;
     public bool CapsuleMotion=true,HoverExpand=true,HideIdle=true,NotifyEnd=true,NotifyWaiting=true;
     public bool ShowModel=true,ShowDuration=true,ShowPlan=true,ShowSessions=true,ShowSource=true;
-    public bool Bottom=false,HideFullscreen=false,OnlyAlerts=false,Sound=false,ShowTitles=false,Preview=false;
+    public bool Bottom=false,HideFullscreen=false,OnlyAlerts=false,Sound=false,ShowTitles=true,Preview=false;
     // V27 size tiers (small/normal/large) are rendered natively in DIPs by Capsule.
     internal double Scale {get{return 1.0;}}
     internal void Normalize(){
