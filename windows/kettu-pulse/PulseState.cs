@@ -65,9 +65,9 @@ sealed partial class SessionRecord {
     internal string waitingKind;
     internal string phase {get{return activity==null?null:activity.kind;}}
     internal bool HasApproval;
-    internal bool IsWaiting {get{return !Ended && (waiting || attention || HasApproval || state=="waiting" ||
-        state=="awaiting_permission" || state=="sign_in");}}
-    internal bool Active {get{return doing || IsWaiting || state=="running" || state=="starting";}}
+    internal bool IsWaiting {get{return !Ended && (waiting || HasApproval || (attention && state!="closed") || state=="waiting" ||
+        state=="awaiting_permission" || state=="auth_required" || state=="sign_in");}}
+    internal bool Active {get{return (doing && state!="closed") || IsWaiting || state=="running" || state=="starting";}}
     internal bool NeedsAuthorization {get{return IsWaiting && (HasApproval || state=="awaiting_permission" ||
         waitingKind=="permission" || waitingKind=="file_access" || waitingKind=="app" || waitingKind=="origin");}}
     internal bool Local=true;
@@ -151,6 +151,18 @@ sealed class PulseSync {
             return null;
         }
         var kind=raw as string;
+        if(name=="attention"){
+            switch(kind){
+                case "permission":case "question":case "elicitation":case "file_access":
+                case "app":case "origin":case "waiting":case "auth_required":case "sign_in":
+                case "plan":case "decision":case "step":
+                    row[name]=true;
+                    return kind;
+                default:
+                    row[name]=false;
+                    return null;
+            }
+        }
         row[name]=!String.IsNullOrEmpty(kind) && kind!="none" && kind!="false";
         return kind;
     }

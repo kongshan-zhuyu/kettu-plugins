@@ -192,7 +192,8 @@ partial class Capsule : FrameworkElement {
     string selectedKey;
     internal string RowIdentity(int index){
         if(!expanded || approvalOpen || index<0 || index>=VisibleRowCount)return null;
-        return (demo?"demo:":"row:")+Row(index).Key;
+        var session=HasStructuredGroups && !IsSingleExpanded?structuredRows[index]:Row(index);
+        return (demo?"demo:":"row:")+session.Key;
     }
     internal int selectedIndex {
         get{
@@ -238,8 +239,8 @@ partial class Capsule : FrameworkElement {
 
     public bool IsGrown {get{return !expanded && !approvalOpen && activeToast!=null && (revealToast || (appearance.Mode!=PulseMode.Minimal && activeToast.Kind!="done" && activeToast.Kind!="ended"));}}
     public int TotalRows {get{return job==null || job.state=="idle"?0:1+others.Length;}}
-    public int VisibleRowCount {get{return Math.Min(MaxRows,TotalRows);}}
-    public int OverflowCount {get{return Math.Max(0,TotalRows-MaxRows);}}
+    public int VisibleRowCount {get{return HasStructuredGroups && !IsSingleExpanded?structuredRows.Count:demo?Math.Min(MaxRows,TotalRows):TotalRows;}}
+    public int OverflowCount {get{return demo?Math.Max(0,TotalRows-MaxRows):0;}}
     public bool CompactRows {get{return !HasStructuredGroups && TotalRows>=5;}}
 
     internal bool HasActiveBotGroup(BotGroup g){
@@ -357,6 +358,7 @@ partial class Capsule : FrameworkElement {
         internal int FlatIndex=-1;
         internal bool Waiting;
     }
+    readonly List<SessionRecord> structuredRows=new List<SessionRecord>();
     readonly List<LayoutItem> lastItems=new List<LayoutItem>();
     Rect lastCollapseRect=Rect.Empty, lastApprovalSummaryRect=Rect.Empty, lastSingleMetaBtnRect=Rect.Empty, lastDoneToggleRect=Rect.Empty;
 
@@ -400,7 +402,7 @@ partial class Capsule : FrameworkElement {
                 y+=6+rows*42+(rows-1)*6+4;
             }
         }
-        return y+10;
+        return y+BottomPad;
     }
     List<SessionRecord> OrderedBotChildren(BotGroup g,bool folded){
         var list=new List<SessionRecord>();
@@ -425,7 +427,49 @@ partial class Capsule : FrameworkElement {
             return ExpandedW;
         }
     }
+    internal const double MaxExpandedHeight=480, BottomPad=10;
+    internal double listHeightLimit=MaxExpandedHeight;
+    internal double scrollOffset {get;private set;}
+    internal double ContentHeight {get;private set;}
+    internal double ViewportHeight {get;private set;}
+    internal double MaxScroll {get{return Math.Max(0,ContentHeight-ViewportHeight);}}
+    internal bool CanScroll {get{return MaxScroll>0;}}
+    bool structuredView;
+    internal void ScrollBy(double dy){
+        scrollOffset=Math.Max(0,Math.Min(MaxScroll,scrollOffset+dy));
+        InvalidateVisual();
+    }
     public double CardHeight {
+        get{
+            double full=FullHeight;
+            bool list=expanded && !approvalOpen && !IsSingleExpanded;
+            bool structured=list && HasStructuredGroups;
+            if(!list || structured!=structuredView)scrollOffset=0;
+            structuredView=structured;
+            double height=list?Math.Min(full,Math.Min(MaxExpandedHeight,listHeightLimit)):full;
+            ContentHeight=list?Math.Max(0,full-Header-BottomPad):0;
+            ViewportHeight=list?Math.Max(0,height-Header-BottomPad):0;
+            scrollOffset=Math.Min(scrollOffset,MaxScroll);
+            return height;
+        }
+    }
+    // Layout stays in content coordinates. Translate once for painting and once for pointer tests.
+    bool InViewport(Point pt){
+        return expanded && !approvalOpen && (IsSingleExpanded ||
+            (pt.Y>=Header && pt.Y<Header+ViewportHeight));
+    }
+    Point ContentPoint(Point pt){return new Point(pt.X,pt.Y+scrollOffset);}
+    Rect ViewRect(Rect r){
+        if(r.IsEmpty || !expanded || approvalOpen)return Rect.Empty;
+        if(IsSingleExpanded)return r;
+        r.Offset(0,-scrollOffset);
+        r.Intersect(new Rect(0,Header,CardWidth,ViewportHeight));
+        return r.Height>0?r:Rect.Empty;
+    }
+    bool ListHover(Rect r){
+        return hoverPoint.HasValue && InViewport(hoverPoint.Value) && r.Contains(ContentPoint(hoverPoint.Value));
+    }
+    double FullHeight {
         get{
             if(!expanded && !approvalOpen)return IsGrown?GrownHeight:CompactH;
             if(approvalOpen)return ApprovalHeader+Math.Max(70,approvalDrawerHeight);
@@ -450,7 +494,7 @@ partial class Capsule : FrameworkElement {
                     doneH+=6+rows*42+(rows-1)*6+4;
                 }
             }
-            return Header+whisperH+sections*Section+VisibleRowCount*rowH+moreH+doneH+10;
+            return Header+2+whisperH+sections*Section+VisibleRowCount*rowH+moreH+doneH+BottomPad;
         }
     }
     internal bool ShowApprovalTrigger {get{return (expanded || approvalOpen) && !demo && approvalCount>0;}}
@@ -507,10 +551,11 @@ partial class Capsule : FrameworkElement {
         return !r.IsEmpty && r.Contains(pt);
     }
     public bool HitDoneToggle(Point pt){
-        return expanded && !approvalOpen && !lastDoneToggleRect.IsEmpty && lastDoneToggleRect.Contains(pt);
+        return expanded && !approvalOpen && !lastDoneToggleRect.IsEmpty && InViewport(pt) && lastDoneToggleRect.Contains(ContentPoint(pt));
     }
     public string HitBotHeader(Point pt){
-        if(!expanded || approvalOpen || !HasStructuredGroups)return null;
+        if(!InViewport(pt) || !HasStructuredGroups || IsSingleExpanded)return null;
+        pt=ContentPoint(pt);
         for(int i=0;i<lastItems.Count;i++){
             var it=lastItems[i];
             if(it.Kind=="bot_header" && it.Bounds.Contains(pt))return it.BotId;
@@ -521,7 +566,8 @@ partial class Capsule : FrameworkElement {
         return !expanded && !approvalOpen && !MinimalBar && new Rect(0,0,CardWidth,CardHeight).Contains(pt);
     }
 
-    internal Rect RowRect(int index){
+    internal Rect RowRect(int index){return ViewRect(ContentRowRect(index));}
+    Rect ContentRowRect(int index){
         if(!expanded || approvalOpen || index<0 || index>=VisibleRowCount)return Rect.Empty;
         double wy=String.IsNullOrEmpty(inlineWhisperText)?0:30;
         if(IsSingleExpanded)return index==0?new Rect(Pad-8,wy+6,CardWidth-(Pad-8)*2,CardHeight-wy-12):Rect.Empty;
@@ -541,14 +587,16 @@ partial class Capsule : FrameworkElement {
         }
         return Rect.Empty;
     }
-    internal Rect WaitActionRect(int index){
+    internal Rect WaitActionRect(int index){return ViewRect(ContentWaitRect(index));}
+    Rect ContentWaitRect(int index){
+        if(index<0)return Rect.Empty;
         if(HasStructuredGroups){
             for(int i=0;i<lastItems.Count;i++){
                 if(lastItems[i].FlatIndex==index && !lastItems[i].ActionRect.IsEmpty)return lastItems[i].ActionRect;
             }
             return Rect.Empty;
         }
-        var row=RowRect(index);
+        var row=ContentRowRect(index);
         if(row.IsEmpty || demo || index<0 || index>=VisibleRowCount)return Rect.Empty;
         var entry=Row(index);
         if(!entry.IsWaiting)return Rect.Empty;
@@ -560,8 +608,9 @@ partial class Capsule : FrameworkElement {
         return new Rect(RightX-WaitBtnWidth,cy-13,WaitBtnWidth,26);
     }
     internal string WaitActionAt(Point pt){
-        if(!expanded || approvalOpen || demo)return null;
+        if(!InViewport(pt) || demo)return null;
         if(HasStructuredGroups){
+            pt=ContentPoint(pt);
             for(int i=0;i<lastItems.Count;i++){
                 var it=lastItems[i];
                 if(!it.ActionRect.IsEmpty && it.ActionRect.Contains(pt) && it.Session!=null)
@@ -573,9 +622,10 @@ partial class Capsule : FrameworkElement {
         if(index<0 || !WaitActionRect(index).Contains(pt))return null;
         return "wait:"+index+":"+Row(index).StateLabel+":"+RowIdentity(index);
     }
-    internal Rect MoreRowRect(){
+    internal Rect MoreRowRect(){return ViewRect(ContentMoreRect());}
+    Rect ContentMoreRect(){
         if(!expanded || approvalOpen || HasStructuredGroups || OverflowCount<=0)return Rect.Empty;
-        double y=CardHeight-MoreRowHeight-6;
+        double y=FullHeight-MoreRowHeight-BottomPad;
         if(DoneItems.Length>0){
             double doneH=10+36;
             if(doneExpanded){
@@ -588,8 +638,9 @@ partial class Capsule : FrameworkElement {
         return new Rect(Pad-8,y,CardWidth-(Pad-8)*2,MoreRowHeight);
     }
     public int HitRowIndex(Point pt){
-        if(!expanded || approvalOpen)return -1;
+        if(!InViewport(pt))return -1;
         if(HasStructuredGroups){
+            pt=ContentPoint(pt);
             for(int i=0;i<lastItems.Count;i++){
                 var it=lastItems[i];
                 if((it.Kind=="bot_child" || it.Kind=="solo") && it.Bounds.Contains(pt))return it.FlatIndex;
@@ -599,7 +650,7 @@ partial class Capsule : FrameworkElement {
         for(int i=0;i<VisibleRowCount;i++)if(RowRect(i).Contains(pt))return i;
         return -1;
     }
-    public bool HitMoreRow(Point pt){return MoreRowRect().Contains(pt);}
+    public bool HitMoreRow(Point pt){return InViewport(pt) && MoreRowRect().Contains(pt);}
 
     static readonly Dictionary<string,SolidColorBrush> palette=new Dictionary<string,SolidColorBrush>(StringComparer.OrdinalIgnoreCase);
     internal static SolidColorBrush Ink(string hex){
@@ -807,8 +858,8 @@ partial class Capsule : FrameworkElement {
         DrawShell(dc,rect,TargetRadius);
     }
     void DrawShell(DrawingContext dc,Rect rect,double r){
-        // V27 dark translucent glass card: #F512141A (~rgba(18,20,26,0.96)), 1px inner stroke #1EFFFFFF
-        var fill=Ink("F512141A");
+        // V27 dark translucent glass card: #FC12141A, 1px inner stroke #1EFFFFFF
+        var fill=Ink("FC12141A");
         string edgeHex=explicitPinned?"38FFFFFF":dwellActive?"32FFFFFF":"1EFFFFFF";
         var edge=new Pen(Ink(edgeHex),1.0);
         if(!notch || morphBottom){
@@ -1511,12 +1562,9 @@ partial class Capsule : FrameworkElement {
         }
     }
 
-    int hotRow=-1;
-    double hotSince;
     internal void UpdateHoverRow(Point? pt){
+        // Keep the pointer in card coordinates so scrolling can change the hovered item.
         hoverPoint=pt;
-        int hit=expanded && !approvalOpen && pt.HasValue?HitRowIndex(pt.Value):-1;
-        if(hit!=hotRow){hotRow=hit;hotSince=tick;}
     }
 
     // Bottom collapsible Completed section (shared by structured and flat multi-session views)
@@ -1530,7 +1578,7 @@ partial class Capsule : FrameworkElement {
         double cy=y+rowH/2.0;
         var hitRect=new Rect(Pad-8,y,CardWidth-(Pad-8)*2,rowH);
         lastDoneToggleRect=hitRect;
-        bool hot=hoverPoint.HasValue && hitRect.Contains(hoverPoint.Value);
+        bool hot=ListHover(hitRect);
         if(hot)dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,hitRect,8,8);
 
         // Left 24px slot aligned with Bot & independent sessions
@@ -1595,7 +1643,7 @@ partial class Capsule : FrameworkElement {
         }
 
         int botRendered=0;
-        int flatIdx=0;
+        structuredRows.Clear();
         if(groups!=null && groups.Bots!=null){
             for(int bi=0;bi<groups.Bots.Length;bi++){
                 var g=groups.Bots[bi];
@@ -1609,14 +1657,14 @@ partial class Capsule : FrameworkElement {
 
                 // Bot group header row (height 44)
                 var headerRect=new Rect(Pad-8,y,CardWidth-(Pad-8)*2,44);
-                bool hotHeader=hoverPoint.HasValue && headerRect.Contains(hoverPoint.Value);
+                bool hotHeader=totalKids>0 && ListHover(headerRect);
                 if(hotHeader)dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,headerRect,10,10);
-                lastItems.Add(new LayoutItem{Kind="bot_header",Bounds=headerRect,BotId=g.Bot.id});
+                if(totalKids>0)lastItems.Add(new LayoutItem{Kind="bot_header",Bounds=headerRect,BotId=g.Bot.id});
 
                 double hTopY=y+14, hSubY=y+31, hMidY=y+22;
                 DrawBotBadge(dc,SlotCx,hMidY);
                 // Pure fold chevron ^/v on right (#B7B2E8, NO text!), strictly aligned to RightX
-                DrawChevron(dc,RightX,hMidY,!folded,"B7B2E8",8.5,4.6);
+                if(totalKids>0)DrawChevron(dc,RightX,hMidY,!folded,"B7B2E8",8.5,4.6);
 
                 string bName=BotDisplayName(g.Bot,bi);
                 Text(dc,bName,TextX,hTopY,TitleSize,"EEF1F6",Math.Max(20,RightX-18-TextX),true);
@@ -1650,7 +1698,7 @@ partial class Capsule : FrameworkElement {
                         double ch=isWait?54:46;
                         // Card spans childCardLeft .. RightX+8 so inner button/text right edge hits EXACTLY RightX!
                         var cRect=new Rect(childCardLeft,y,RightX+8-childCardLeft,ch);
-                        bool hotChild=hoverPoint.HasValue && cRect.Contains(hoverPoint.Value);
+                        bool hotChild=ListHover(cRect);
                         double cMidY=y+ch/2.0;
                         lastChildMidY=cMidY;
 
@@ -1665,7 +1713,7 @@ partial class Capsule : FrameworkElement {
                         Rect actRect=Rect.Empty;
                         double textRight;
                         if(isWait){
-                            bool hotBtn=hoverPoint.HasValue && new Rect(RightX-WaitBtnWidth,cMidY-13,WaitBtnWidth,26).Contains(hoverPoint.Value);
+                            bool hotBtn=ListHover(new Rect(RightX-WaitBtnWidth,cMidY-13,WaitBtnWidth,26));
                             actRect=DrawAmberPillButton(dc,"去处理",RightX,cMidY,hotBtn);
                             textRight=actRect.Left-10;
                         }else{
@@ -1686,8 +1734,9 @@ partial class Capsule : FrameworkElement {
                         Text(dc,cSub,childTextX,y+ch*0.69,SubSize,isWait?"EBB474":"9EA8B8",Math.Max(20,textRight-childTextX),false);
 
                         lastItems.Add(new LayoutItem{
-                            Kind="bot_child",Bounds=cRect,ActionRect=actRect,Session=child,FlatIndex=flatIdx++,Waiting=isWait
+                            Kind="bot_child",Bounds=cRect,ActionRect=actRect,Session=child,FlatIndex=structuredRows.Count,Waiting=isWait
                         });
+                        structuredRows.Add(child);
                         y+=ch+(ci<kids.Count-1?5:0);
                     }
                     // Left淡紫引导竖线 (1.5px #47B9B1FA) precisely aligned to BOT badge center SlotCx
@@ -1706,7 +1755,7 @@ partial class Capsule : FrameworkElement {
                 var s=solos[si];
                 double sh=50;
                 var sRect=new Rect(Pad-8,y,CardWidth-(Pad-8)*2,sh);
-                bool hot=hoverPoint.HasValue && sRect.Contains(hoverPoint.Value);
+                bool hot=ListHover(sRect);
                 double midY=y+sh/2.0;
                 if(s.IsWaiting){
                     dc.DrawRoundedRectangle(Ink(hot?"1EF59E0B":"14F59E0B"),new Pen(Ink("29F5B971"),1.0),sRect,10,10);
@@ -1719,7 +1768,7 @@ partial class Capsule : FrameworkElement {
                 Rect actRect=Rect.Empty;
                 double textRight;
                 if(s.IsWaiting){
-                    bool hotBtn=hoverPoint.HasValue && new Rect(RightX-WaitBtnWidth,midY-13,WaitBtnWidth,26).Contains(hoverPoint.Value);
+                    bool hotBtn=ListHover(new Rect(RightX-WaitBtnWidth,midY-13,WaitBtnWidth,26));
                     actRect=DrawAmberPillButton(dc,"去处理",RightX,midY,hotBtn);
                     textRight=actRect.Left-10;
                 }else if(options.ShowPlan && s.HasPlan){
@@ -1738,8 +1787,9 @@ partial class Capsule : FrameworkElement {
                 Text(dc,sSub,TextX,y+sh*0.69,SubSize,s.IsWaiting?"EBB474":"9EA8B8",Math.Max(20,textRight-TextX),false);
 
                 lastItems.Add(new LayoutItem{
-                    Kind="solo",Bounds=sRect,ActionRect=actRect,Session=s,FlatIndex=flatIdx++,Waiting=s.IsWaiting
+                    Kind="solo",Bounds=sRect,ActionRect=actRect,Session=s,FlatIndex=structuredRows.Count,Waiting=s.IsWaiting
                 });
+                structuredRows.Add(s);
                 y+=sh+(si<solos.Count-1?4:0);
             }
         }
@@ -1749,9 +1799,9 @@ partial class Capsule : FrameworkElement {
 
     // View 2 (Flat fallback for direct independent lists & legacy unit tests)
     void DrawRow(DrawingContext dc,SessionRecord entry,int index,double y){
-        var rect=RowRect(index);
+        var rect=ContentRowRect(index);
         bool selected=index==selectedIndex;
-        bool hot=hotRow==index;
+        bool hot=ListHover(rect);
         if(selected){
             dc.DrawRoundedRectangle(Ink("245B9AFF"),new Pen(Ink("735B9AFF"),0.9),rect,10,10);
         }else if(entry.IsWaiting){
@@ -1774,8 +1824,8 @@ partial class Capsule : FrameworkElement {
             dc.DrawText(openFt,new Point(right,cy-openFt.Height/2.0));
             textRight=right-8;
         }else if(entry.IsWaiting && !demo){
-            var wr=WaitActionRect(index);
-            bool hotBtn=hoverPoint.HasValue && wr.Contains(hoverPoint.Value);
+            var wr=ContentWaitRect(index);
+            bool hotBtn=ListHover(wr);
             DrawAmberPillButton(dc,"去处理",RightX,cy,hotBtn);
             textRight=wr.Left-10;
         }else if(options.ShowPlan && entry.HasPlan){
@@ -1836,12 +1886,12 @@ partial class Capsule : FrameworkElement {
                 Text(dc,Group(entry)+" "+grpCount,Pad,y+10,11,"7F8A9C",150,false);
                 y+=Section;
             }
-            DrawRow(dc,entry,i,y);
+            if(y+rowH>Header+scrollOffset && y<Header+scrollOffset+ViewportHeight)DrawRow(dc,entry,i,y);
             y+=rowH;
         }
         if(OverflowCount>0){
-            var mr=MoreRowRect();
-            bool hm=hoverPoint.HasValue && mr.Contains(hoverPoint.Value);
+            var mr=ContentMoreRect();
+            bool hm=ListHover(mr);
             if(hm)Box(dc,mr.X,mr.Y,mr.Width,mr.Height,8,"0EFFFFFF");
             Text(dc,"还有 "+OverflowCount+" 个活动会话",Pad,mr.Y+mr.Height/2.0,SubSize,hm?"EEF1F6":"9EA8B8",240,false);
             var allFt=Format("全部 ↗",SubSize,hm?"EEF1F6":"9EA8B8",true);
@@ -1865,7 +1915,21 @@ partial class Capsule : FrameworkElement {
         }
         DrawHeader(dc,w);
         if(approvalOpen)return;
+        var viewport=new Rect(0,Header,w,ViewportHeight);
+        dc.PushClip(new RectangleGeometry(viewport));
+        dc.PushTransform(new TranslateTransform(0,-scrollOffset));
         DrawSessions(dc,w,h);
+        dc.Pop();
+        if(CanScroll){
+            if(scrollOffset<MaxScroll){
+                var fade=new LinearGradientBrush(Color.FromArgb(0,18,20,26),Color.FromArgb(252,18,20,26),90);
+                dc.DrawRectangle(fade,null,new Rect(0,viewport.Bottom-18,w,18));
+            }
+            double thumb=Math.Max(20,ViewportHeight*ViewportHeight/ContentHeight);
+            double top=Header+(ViewportHeight-thumb)*scrollOffset/MaxScroll;
+            dc.DrawRoundedRectangle(Ink("38FFFFFF"),null,new Rect(w-6,top,3,thumb),1.5,1.5);
+        }
+        dc.Pop();
         DrawBand(dc,w,h);
     }
     internal static double AlignOffsetX(double containerW,double itemW,string align){

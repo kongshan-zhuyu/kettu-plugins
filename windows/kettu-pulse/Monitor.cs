@@ -274,6 +274,7 @@ partial class Pulse : Window {
         root.RenderTransform=xform;
         SourceInitialized+=delegate{
             hwnd=new WindowInteropHelper(this).Handle;
+            HwndSource.FromHwnd(hwnd).AddHook(WheelHook);
             ApplyWindowExStyle();
         };
         info=Item("Kettu Pulse",null);
@@ -314,15 +315,7 @@ partial class Pulse : Window {
         tray.Icon=IconForTray();tray.Text="Kettu Pulse";tray.ContextMenuStrip=menu;tray.Visible=true;
         tray.DoubleClick+=delegate{OpenApp();};
         System.Windows.Input.MouseEventHandler updatePointer=(sender,e)=>{
-            var pt=ToCardPoint(e.GetPosition(ui));
-            ui.UpdateHoverRow(pt);
-            UpdateWaitTip();
-            bool clickable=ui.HitCollapseButton(pt) || ui.HitApprovalButton(pt) ||
-                ui.HitBotHeader(pt)!=null || ui.HitSingleMetaButton(pt) || ui.HitDoneToggle(pt) ||
-                ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt) ||
-                ui.WaitActionAt(pt)!=null || ui.HitCompactCapsule(pt);
-            Cursor=clickable?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;
-            ui.InvalidateVisual();
+            UpdatePointer(ToCardPoint(e.GetPosition(ui)));
         };
         MouseEnter+=updatePointer;
         MouseMove+=updatePointer;
@@ -490,6 +483,27 @@ partial class Pulse : Window {
         SetInteractiveFocus(false);
         if(!approvalOpen)SetMousePassThrough(true);
         if(tray.Visible)Refresh();
+    }
+    void UpdatePointer(Point pt){
+        ui.UpdateHoverRow(pt);
+        UpdateWaitTip();
+        bool clickable=ui.HitCollapseButton(pt) || ui.HitApprovalButton(pt) ||
+            ui.HitBotHeader(pt)!=null || ui.HitSingleMetaButton(pt) || ui.HitDoneToggle(pt) ||
+            ui.HitOpenKettu(pt) || ui.HitRowIndex(pt)>=0 || ui.HitMoreRow(pt) ||
+            ui.WaitActionAt(pt)!=null || ui.HitCompactCapsule(pt);
+        Cursor=clickable?System.Windows.Input.Cursors.Hand:System.Windows.Input.Cursors.Arrow;
+        ui.InvalidateVisual();
+    }
+    IntPtr WheelHook(IntPtr handle,int message,IntPtr wParam,IntPtr lParam,ref bool handled){
+        const int WM_MOUSEWHEEL=0x020A;
+        if(message==WM_MOUSEWHEEL && !mousePassThrough && ui.expanded && !approvalOpen && ui.CanScroll){
+            int delta=unchecked((short)(wParam.ToInt64()>>16));
+            handled=true;
+            downZone=null;
+            ui.ScrollBy(-delta*48.0/120);
+            UpdatePointer(ToCardPoint(System.Windows.Input.Mouse.GetPosition(ui)));
+        }
+        return IntPtr.Zero;
     }
     internal bool SelectSessionRow(string pressed,Point pt){
         if(approvalOpen || pressed==null || ui.HitPinButton(pt) || ui.HitOpenKettu(pt))return false;
@@ -884,6 +898,7 @@ partial class Pulse : Window {
         double units=display.dpi/96.0;
         double maxH=Math.Max(160,Math.Floor(display.work.Height/(units*Math.Max(0.5,options.Scale))));
         double ch=Math.Min(CanvasH,maxH);
+        ui.listHeightLimit=Math.Min(Capsule.MaxExpandedHeight,ch);
         double cw=Math.Min(CanvasW,Math.Max(232,Math.Floor(display.work.Width/(units*Math.Max(0.5,options.Scale)))));
         bool notchTop=!bottom && ui.notch;
         bool needPlace=lastPlacedWork!=display.work || lastPlacedAlign!=position ||

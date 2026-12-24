@@ -123,7 +123,7 @@ class Checks {
             if(i%2==0)j.hostId="remote";
             j.activity.kind="compact";j.plan=job.plan;return j;
         }).ToArray();
-        var cap=new Capsule{job=job,others=rows,expanded=true,waiting=1,active=7,now=99888000};
+        var cap=new Capsule{job=job,others=rows,expanded=true,demo=true,waiting=1,active=7,now=99888000};
         int w=(int)cap.CardWidth,h=(int)cap.CardHeight;
         cap.Measure(new Size(w,h));cap.Arrange(new Rect(0,0,w,h));cap.UpdateLayout();
         var png=new PngBitmapEncoder();
@@ -131,13 +131,64 @@ class Checks {
         target.Render(cap);
         Check(cap.CompactRows && cap.VisibleRowCount==6 && cap.OverflowCount==2 &&
             cap.HitMoreRow(new Point(80,h-20)) && cap.Row(0)==job && cap.Row(4)==rows[3],
-            "adaptive list: >6 rows renders 6 compact single-line rows plus More row");
+            "demo list: >6 rows renders 6 compact single-line rows plus More row");
         png.Frames.Add(BitmapFrame.Create(target));
         using(var stream=File.Create("list-preview.png"))png.Save(stream);
         var fourCap=new Capsule{job=job,others=rows.Take(3).ToArray(),expanded=true,waiting=1,active=3,now=99888000};
         Check(!fourCap.CompactRows && fourCap.VisibleRowCount==4 && fourCap.OverflowCount==0,"1-4 sessions use two-line rows");
         var sixCap=new Capsule{job=job,others=rows.Take(5).ToArray(),expanded=true,waiting=1,active=5,now=99888000};
         Check(sixCap.CompactRows && sixCap.VisibleRowCount==6 && sixCap.OverflowCount==0,"5-6 sessions use compact one-line rows without More");
+    }
+    static void ScrollList(){
+        var rows=Enumerable.Range(0,16).Select(i=>new SessionRecord{
+            id="task"+i,state="running",title="Session "+i,waiting=i==15
+        }).ToArray();
+        var cap=new Capsule{job=rows[0],others=rows.Skip(1).ToArray(),expanded=true,active=15,waiting=1};
+        var top=Draw(cap,1);
+        Check(cap.CardHeight<=Capsule.MaxExpandedHeight && cap.MaxScroll>0 && cap.RowRect(15).IsEmpty,
+            "long independent list fits canvas and clips offscreen rows");
+        cap.ScrollBy(10000);
+        var bottom=Draw(cap,1);
+        var action=cap.WaitActionRect(15);
+        var point=new Point(action.Left+10,action.Top+10);
+        Check(cap.scrollOffset==cap.MaxScroll && !top.SequenceEqual(bottom) && cap.HitRowIndex(point)==15 &&
+            cap.WaitActionAt(point)!=null && cap.RowRect(0).IsEmpty,"bottom row and wait action follow scroll");
+        cap.others=rows.Skip(1).Take(13).ToArray();
+        Draw(cap,1);
+        Check(cap.scrollOffset==cap.MaxScroll && cap.CanScroll,"shorter scrollable content clamps at new end");
+        cap.others=rows.Skip(1).ToArray();
+        cap.ScrollBy(-10000);
+        Check(cap.scrollOffset==0 && cap.HitRowIndex(new Point(80,20))<0 &&
+            cap.HitRowIndex(new Point(80,cap.CardHeight-4))<0,"header and padding reject list input");
+        rows[0].origin="bot_work";rows[0].botId="dev";
+        cap.groups=new SessionGroups(new PulseSync{bots=new[]{new BotInfo{id="dev",name="Dev"}},sessions=rows});
+        cap.recentDone=new[]{new RecentDoneRecord{id="done",title="Done"}};
+        top=Draw(cap,1);
+        Check(cap.HitBotHeader(new Point(80,60))=="dev" && cap.CanScroll,"scrollable Bot header");
+        cap.ScrollBy(48);
+        Check(cap.HitBotHeader(new Point(80,30))==null && cap.HitRowIndex(new Point(90,55))==0,
+            "scrolled Bot header cannot overlap fixed header hit area");
+        cap.ScrollBy(10000);
+        bottom=Draw(cap,1);
+        action=cap.WaitActionRect(15);
+        point=new Point(action.Left+10,action.Top+10);
+        Check(cap.HitRowIndex(point)==15 && cap.WaitActionAt(point)=="wait:"+rows[15].Key &&
+            cap.RowIdentity(15)=="row:"+rows[15].Key && cap.HitDoneToggle(new Point(80,cap.CardHeight-26)),
+            "structured wait action, row identity and completed toggle scroll together");
+        Check(top.Take(Capsule.Header*(int)cap.CardWidth*4).SequenceEqual(bottom.Take(Capsule.Header*(int)cap.CardWidth*4)),
+            "scrolling leaves header pixels fixed");
+        cap.expanded=false;
+        Check(cap.CardHeight<Capsule.MaxExpandedHeight && cap.scrollOffset==0,"collapse resets scroll");
+        cap.expanded=true;
+        Draw(cap,1);
+        cap.ScrollBy(300);
+        cap.groups=null;cap.others=rows.Skip(1).Take(2).ToArray();
+        Draw(cap,1);
+        Check(!cap.CanScroll && cap.scrollOffset==0,"shorter list clears offset");
+        rows[0].origin="bot_main";
+        cap.groups=new SessionGroups(new PulseSync{bots=new[]{new BotInfo{id="dev",name="Dev"}},sessions=rows});
+        Draw(cap,1);
+        Check(cap.HitBotHeader(new Point(80,60))==null,"Bot without active children has no fold target");
     }
     static void Layout(){
         var screen=new Drawing.Rectangle(-1920,-300,1920,1080);
@@ -169,6 +220,22 @@ class Checks {
         }};
         Check(new SessionGroups(cycle).Independent.Count==2,"cyclic parents remain independent");
         long now=NativeStdio.NowMs;
+        var history=from status in new[]{"ready","closed","failed"}
+                    from reason in new[]{"unread","error","none","false","","unknown"}
+                    select new {id=status+":"+reason,state=status,attention=reason,waiting=0};
+        var signals=new[]{
+            new {id="permit",state="ready",attention="permission",waiting=0},
+            new {id="count",state="ready",attention="unread",waiting=1},
+            new {id="auth",state="auth_required",attention="none",waiting=0}
+        };
+        var payload=json.Serialize(new {at=now,sessions=history.Concat(signals).ToArray()});
+        var parsed=PulseSync.Parse(json,(Map)json.DeserializeObject(payload));
+        Check(parsed.sessions.Take(history.Count()).All(r=>!r.attention && r.waitingKind==null && !r.IsWaiting && !r.Active),
+            "unread, error and unknown attention never activate historical sessions");
+        var pending=parsed.sessions.Where(r=>r.Active).ToArray();
+        Check(pending.Length==3 && pending.All(r=>r.IsWaiting) && pending[0].waitingKind=="permission" &&
+            pending[1].waiting && pending[1].waitingKind==null && pending[2].state=="auth_required",
+            "permission, numeric waiting and auth_required remain actionable");
         var defaults=new PulseOptions();
         Check(defaults.ShowTitles && defaults.ShowSessions && !defaults.Preview,"titles and sessions on, reply previews off by default");
         var countFrames=new List<string>();
@@ -290,7 +357,7 @@ class Checks {
             Protocol();
             if(manifest!=null)Manifest(manifest);
             Pulse.CheckNative();
-            Layout();ModelPrivacy();VisualSettings();RenderList();Render();
+            Layout();ScrollList();ModelPrivacy();VisualSettings();RenderList();Render();
             Check(new FileInfo("preview.png").Length>2048,"WPF rendered");
             return 0;
         }catch(Exception e){results.AppendLine("FAIL  "+e);return 1;}
@@ -324,6 +391,7 @@ partial class Pulse {
         using(var channel=new NativeStdio(Stream.Null,output)){
             var window=new Pulse(channel,true);
             try{
+                window.CheckWheel();
                 window.CheckMultiAppearance();
                 CheckMinimalBand();
                 window.CheckPrivacy();
@@ -332,6 +400,25 @@ partial class Pulse {
             }finally{window.Cleanup();}
         }
         Checks.Check(Encoding.UTF8.GetString(output.ToArray()).Contains("\"decision\":\"deny\""),"deny sent to native channel");
+    }
+    void CheckWheel(){
+        ui.expanded=true;
+        ui.job=Demo(0);
+        ui.others=Enumerable.Range(0,16).Select(i=>Demo(0)).ToArray();
+        bool handled=false;
+        Checks.Check(ui.CardHeight==Capsule.MaxExpandedHeight && ui.CanScroll,"wheel test list overflows");
+        var down=new IntPtr(-120<<16);
+        mousePassThrough=true;
+        WheelHook(IntPtr.Zero,0x020A,down,IntPtr.Zero,ref handled);
+        Checks.Check(!handled && ui.scrollOffset==0,"pass-through ignores wheel");
+        mousePassThrough=false;
+        WheelHook(IntPtr.Zero,0x020A,down,IntPtr.Zero,ref handled);
+        Checks.Check(handled && ui.scrollOffset==48,"negative wheel delta consumes one notch");
+        handled=false;
+        WheelHook(IntPtr.Zero,0x020A,new IntPtr(120<<16),IntPtr.Zero,ref handled);
+        Checks.Check(handled && ui.scrollOffset==0,"positive wheel delta returns to top");
+        ui.UpdateHoverRow(null);
+        ui.expanded=false;ui.job=null;ui.others=Empty;
     }
     void CheckPrivacy(){
         var row=Demo(0);
