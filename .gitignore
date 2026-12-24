@@ -14,6 +14,7 @@
 !/plugins/kettu-pulse/
 !/plugins/kettu-pulse/plugin.json
 !/plugins/kettu-pulse/main.js
+!/plugins/kettu-pulse/main.test.js
 !/plugins/kettu-pulse/README.md
 !/plugins/kettu-pulse/LICENSE
 !/plugins/kettu-pulse/assets/
@@ -21,16 +22,14 @@
 !/windows/
 !/windows/kettu-pulse/
 !/windows/kettu-pulse/Pulse.cs
+!/windows/kettu-pulse/NativeStdio.cs
+!/windows/kettu-pulse/PulseState.cs
 !/windows/kettu-pulse/Appearance.cs
-!/windows/kettu-pulse/Setup.cs
-!/windows/kettu-pulse/PulseAuth.cs
-!/windows/kettu-pulse/PulseBridge.cs
 !/windows/kettu-pulse/PulseActions.cs
-!/windows/kettu-pulse/bridge-test.js
 !/windows/kettu-pulse/Monitor.cs
-!/windows/kettu-pulse/PluginControl.cs
 !/windows/kettu-pulse/Checks.cs
 !/windows/kettu-pulse/build.ps1
+!/windows/kettu-pulse/pulse.ico
 !/windows/kettu-pulse/README.md
 !/windows/kettu-pulse/preview.png
 !/windows/kettu-pulse/title-preview.png

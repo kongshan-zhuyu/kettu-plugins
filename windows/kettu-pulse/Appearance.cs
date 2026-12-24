@@ -1,9 +1,6 @@
 using System;
-using System.IO;
-using System.Linq;
 using System.Windows;
 using System.Windows.Media;
-using Forms=System.Windows.Forms;
 
 enum PulseMode { Classic, Flow, Minimal }
 enum PulseSignal { Neutral, Thinking, Reply, Working, Waiting, Success, Error }
@@ -12,27 +9,6 @@ sealed class Appearance {
     internal PulseMode Mode;
     internal bool Motion=true;
     internal int Brightness=100, Speed=100;
-    internal static readonly int[] Levels={40,70,100,125,150};
-    internal static readonly int[] Rates={50,75,100,150,200};
-
-    internal static Appearance Load(string path){
-        try{
-            if(new FileInfo(path).Length>128)return new Appearance();
-            var parts=File.ReadAllText(path).Split('|');
-            PulseMode mode;
-            bool motion;
-            int brightness,speed;
-            if(parts.Length==4 && Enum.TryParse(parts[0],out mode) && Enum.IsDefined(typeof(PulseMode),mode) &&
-                Boolean.TryParse(parts[1],out motion) && Int32.TryParse(parts[2],out brightness) &&
-                Int32.TryParse(parts[3],out speed) && Levels.Contains(brightness) && Rates.Contains(speed))
-                return new Appearance{Mode=mode,Motion=motion,Brightness=brightness,Speed=speed};
-        }catch(IOException){}catch(UnauthorizedAccessException){}
-        return new Appearance();
-    }
-    internal void Save(string path){
-        Directory.CreateDirectory(Path.GetDirectoryName(path));
-        File.WriteAllText(path,String.Join("|",Mode,Motion,Brightness,Speed));
-    }
 }
 
 partial class Capsule {
@@ -48,16 +24,11 @@ partial class Capsule {
             default:return PulseSignal.Neutral;
         }
     }
-    internal PulseSignal SignalFor(Job entry){
+    internal PulseSignal SignalFor(SessionRecord entry){
         if(entry==null)return PulseSignal.Neutral;
-        if(entry.Waiting)return PulseSignal.Waiting;
-        if(entry.Ended){
-            var live=LiveRow(entry);
-            if(live==null || live.at<entry.startedAt.GetValueOrDefault() || live.at<now-15000 || live.at>now+1000)
-                return PulseSignal.Neutral;
-            return Outcome(live.outcome);
-        }
-        if(entry.status=="idle")return PulseSignal.Neutral;
+        if(entry.IsWaiting)return PulseSignal.Waiting;
+        if(entry.Ended)return Outcome(entry.Completion.outcome);
+        if(entry.state=="idle")return PulseSignal.Neutral;
         switch(entry.phase){
             case "think":return PulseSignal.Thinking;
             case "write":return PulseSignal.Reply;
@@ -68,7 +39,7 @@ partial class Capsule {
         get{
             if(approvalCount>0)return PulseSignal.Waiting;
             if(LiveActivity && CompletionNotice)return SignalFor(job);
-            if(MinimalBar && job!=null && (job.Waiting || PlanFraction.HasValue))return SignalFor(job);
+            if(MinimalBar && job!=null && (job.IsWaiting || PlanFraction.HasValue))return SignalFor(job);
             if(activeToast!=null)return NoticeSignal(activeToast.Kind);
             if(!String.IsNullOrEmpty(inlineWhisperText))return NoticeSignal(inlineWhisperKind);
             return SignalFor(job);
@@ -80,7 +51,7 @@ partial class Capsule {
     }
     internal double? PlanFraction {
         get{
-            if(!options.ShowPlan || job==null || job.Ended || job.SummaryOnly || approvalCount>0)return null;
+            if(!options.ShowPlan || job==null || job.Ended || approvalCount>0)return null;
             // The compact strip represents the selected job. A list has no common denominator.
             if(!MinimalBar && (TotalRows>1 || (long)active+waiting+removed>1))return null;
             if(!MinimalBar && (activeToast!=null || !String.IsNullOrEmpty(inlineWhisperText)) &&
@@ -94,7 +65,7 @@ partial class Capsule {
     static readonly string[] BandEnd={"BAC4D5","B47AFF","4DEFFF","50F1AC","FFCC77","8AFFAC","FF7963"};
     PulseSignal lastSignal;
     double signalStart;
-    double lastEndUntil,lastToastStart;
+    double lastEndedAt,lastToastStart;
     static readonly string[] SolidBand={"52617A","6844CE","1759CE","007977","D95400","087744","CC243B"};
     void DrawMinimal(DrawingContext dc,double w,double h,PulseSignal signal,double age){
         double y=bandBottom?h-5:0;
@@ -141,9 +112,9 @@ partial class Capsule {
         if(appearance.Mode==PulseMode.Classic || approvalOpen)return;
         var signal=Signal;
         // Keep only timing markers after a notification or session goes away.
-        double endUntil=ended?job.endUntil:0,toastStart=activeToast==null?0:activeToast.Started;
-        if(signal!=lastSignal || lastEndUntil!=endUntil || lastToastStart!=toastStart || tick<signalStart){
-            signalStart=tick;lastSignal=signal;lastEndUntil=endUntil;lastToastStart=toastStart;
+        double endedAt=ended?job.Completion.endedAt:0,toastStart=activeToast==null?0:activeToast.Started;
+        if(signal!=lastSignal || lastEndedAt!=endedAt || lastToastStart!=toastStart || tick<signalStart){
+            signalStart=tick;lastSignal=signal;lastEndedAt=endedAt;lastToastStart=toastStart;
         }
         double age=(tick-signalStart)*appearance.Speed/100.0;
         if(MinimalBar){DrawMinimal(dc,w,h,signal,age);return;}
@@ -191,51 +162,10 @@ partial class Capsule {
 }
 
 partial class Pulse {
-    string appearancePath;
-    Appearance legacyAppearance;
-    void ApplyAppearance(PluginControl.Options current){
-        bool native=current!=null && current.NativeAppearance;
-        appearanceMenu.Available=!native;
-        appearanceMenu.Enabled=!native;
-        ui.appearance=native?new Appearance{
+    void ApplyAppearance(PulseOptions current){
+        ui.appearance=new Appearance{
             Mode=current.CapsuleMode=="flow"?PulseMode.Flow:current.CapsuleMode=="minimal"?PulseMode.Minimal:PulseMode.Classic,
             Motion=current.CapsuleMotion,Brightness=current.BandBrightness,Speed=current.FlowSpeed
-        }:legacyAppearance;
-    }
-    readonly Forms.ToolStripMenuItem appearanceMenu=new Forms.ToolStripMenuItem("胶囊外观");
-    void AddAppearanceChoice(Forms.ToolStripMenuItem parent,string caption,Func<bool> selected,Action change){
-        var item=new Forms.ToolStripMenuItem(caption);
-        parent.DropDownItems.Add(item);
-        item.Checked=selected();
-        parent.DropDownOpening+=delegate{item.Checked=selected();};
-        item.Click+=delegate{
-            if(options!=null && options.NativeAppearance)return;
-            change();
-            try{ui.appearance.Save(appearancePath);}
-            catch(IOException){AppearanceWarning();}
-            catch(UnauthorizedAccessException){AppearanceWarning();}
-            if(tray.Visible)Refresh();
         };
-    }
-    void AppearanceWarning(){
-        if(tray.Visible)tray.ShowBalloonTip(3000,"Kettu Pulse","无法保存外观设置，本次运行仍然生效。",Forms.ToolTipIcon.Warning);
-    }
-    void InitAppearance(string path){
-        appearancePath=path;
-        var settings=legacyAppearance=ui.appearance=Appearance.Load(path);
-        menu.Items.Add(appearanceMenu);
-        string[] labels={"经典黑","流光","极简光带"};
-        foreach(PulseMode mode in Enum.GetValues(typeof(PulseMode)))
-            AddAppearanceChoice(appearanceMenu,labels[(int)mode],()=>settings.Mode==mode,()=>settings.Mode=mode);
-        appearanceMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
-        AddAppearanceChoice(appearanceMenu,"启用动效",()=>settings.Motion,()=>settings.Motion=!settings.Motion);
-        var brightness=new Forms.ToolStripMenuItem("光带亮度");
-        var speed=new Forms.ToolStripMenuItem("流光速度");
-        appearanceMenu.DropDownItems.Add(brightness);
-        appearanceMenu.DropDownItems.Add(speed);
-        foreach(int value in Appearance.Levels)
-            AddAppearanceChoice(brightness,value+"%",()=>settings.Brightness==value,()=>settings.Brightness=value);
-        foreach(int value in Appearance.Rates)
-            AddAppearanceChoice(speed,(value/100.0).ToString("0.##")+"×",()=>settings.Speed==value,()=>settings.Speed=value);
     }
 }
