@@ -25,6 +25,7 @@
 !/windows/kettu-pulse/
 !/windows/kettu-pulse/Pulse.cs
 !/windows/kettu-pulse/NativeStdio.cs
+!/windows/kettu-pulse/RemoteSnapshot.cs
 !/windows/kettu-pulse/PulseState.cs
 !/windows/kettu-pulse/Appearance.cs
 !/windows/kettu-pulse/PulseActions.cs

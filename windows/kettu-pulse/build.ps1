@@ -24,7 +24,7 @@ try {
 '@ | Set-Content -LiteralPath "$out\pulse.manifest" -Encoding ASCII
     $iconArgs = @()
     if (Test-Path -LiteralPath pulse.ico -PathType Leaf) { $iconArgs += "/win32icon:pulse.ico" }
-    & "$fx\csc.exe" /nologo /warnaserror+ /target:winexe /platform:x64 /optimize+ /codepage:65001 @iconArgs /win32manifest:out\pulse.manifest /out:out\KettuPulse.exe @refs Appearance.cs Pulse.cs PulseActions.cs NativeStdio.cs PulseState.cs Monitor.cs Checks.cs
+    & "$fx\csc.exe" /nologo /warnaserror+ /target:winexe /platform:x64 /optimize+ /codepage:65001 @iconArgs /win32manifest:out\pulse.manifest /out:out\KettuPulse.exe @refs Appearance.cs Pulse.cs PulseActions.cs NativeStdio.cs RemoteSnapshot.cs PulseState.cs Monitor.cs Checks.cs
     if ($LASTEXITCODE -ne 0) { throw 'Compile failed' }
     $assembly = [Reflection.AssemblyName]::GetAssemblyName("$out\KettuPulse.exe")
     $version = $assembly.Version.ToString()

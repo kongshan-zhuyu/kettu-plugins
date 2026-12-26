@@ -838,6 +838,7 @@ partial class Pulse : Window {
         ui.InvalidateVisual();
     }
     public void Cleanup(){
+        remoteTimer.Stop();
         timer.Stop();
         StopMorph(false);
         ClearApprovalDetails();
@@ -1645,7 +1646,8 @@ partial class Pulse : Window {
         catch(OperationCanceledException){if(!Dispatcher.HasShutdownStarted)throw;}
     }
     void StartNative(Action closed){
-        transport.Sync+=frame=>Dispatch(()=>ApplySync(frame));
+        remoteTimer.Tick+=PollRemote;
+        transport.Sync+=frame=>Dispatch(()=>ReceiveFrame(frame));
         transport.Result+=result=>Dispatch(()=>ApplyResult(result));
         transport.Closed+=delegate{
             if(!Dispatcher.HasShutdownStarted)Dispatcher.BeginInvoke(closed);

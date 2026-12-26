@@ -505,6 +505,7 @@ class Checks {
         try{
             Protocol();
             if(manifest!=null)Manifest(manifest);
+            Pulse.CheckRemote();
             Pulse.CheckNative();
             Layout();ScrollList();ModelPrivacy();VisualSettings();RenderList();Render();
             Check(new FileInfo("preview.png").Length>2048,"WPF rendered");
@@ -515,6 +516,77 @@ class Checks {
 }
 
 partial class Pulse {
+    internal static void CheckRemote(){
+        string path=Path.GetTempFileName();
+        using(var transport=new NativeStdio(Stream.Null,Stream.Null)){
+            var pulse=new Pulse(transport,true);
+            try{
+                var local=new SessionRecord{id="same",hostId="local",state="running"};
+                var peer=new HostInfo{id="peer",online=true,name="Linux"};
+                var frame=new PulseSync{hosts=new[]{new HostInfo{id="local",isSelf=true},peer},sessions=new[]{local}};
+                var json=new JavaScriptSerializer();
+                Func<long,bool,object[],RemoteSnapshot> read=(at,online,rows)=>{
+                    File.WriteAllText(path,json.Serialize(new {version=1,updatedAt=at,
+                        hosts=new[]{new {id="local",online=true},new {id="peer",online=online},new {id="unknown",online=true}},
+                        activeSessions=rows}));
+                    return RemoteSnapshot.Read(path,null);
+                };
+                var job=new {hostId="peer",sessionId="same",status="running",phase="execute",startedAt=1,
+                    agentId="codex~private",activity="private",project="private",plan=new {done=1,total=3,step="private"}};
+                var active=read(10,true,new object[]{job,job,new {hostId="local",sessionId="other",status="running"},
+                    new {hostId="unknown",sessionId="other",status="running"}});
+                pulse.ReceiveFrame(frame);
+                Checks.Check(!pulse.remoteTimer.IsEnabled && active.Rows(frame).Length==0,"remote disabled by default");
+                frame.settings.RemoteSessions=true;
+                pulse.ReceiveFrame(frame);
+                // No stdin event after opting in: let the real polling path deliver the row.
+                pulse.snapshotPath=path;
+                pulse.remoteTimer.Tick+=pulse.PollRemote;
+                pulse.remoteTimer.Interval=TimeSpan.FromMilliseconds(25);
+                var loop=new DispatcherFrame();
+                var timeout=System.Diagnostics.Stopwatch.StartNew();
+                EventHandler check=(sender,args)=>{
+                    if(pulse.snapshot!=null || timeout.ElapsedMilliseconds>4000)loop.Continue=false;
+                };
+                pulse.remoteTimer.Tick+=check;
+                try{Dispatcher.PushFrame(loop);}
+                finally{pulse.remoteTimer.Tick-=check;}
+                Checks.Check(pulse.snapshot!=null && RemoteSnapshot.Read(path,pulse.snapshot)==pulse.snapshot,
+                    "remote updates without stdin and reuses unchanged snapshot");
+                var state=pulse.state;
+                var remote=state.jobs.Single(s=>!s.Local);
+                Checks.Check(pulse.remoteTimer.IsEnabled && state.Running==2 && frame.sessions.Length==1 &&
+                    remote.Key!=local.Key && SessionUri(remote)=="kettu://session/peer/same","paired only, dedup, host-scoped routing");
+                Checks.Check(remote.phase=="execute" && remote.plan.done==1 && remote.plan.total==3 &&
+                    remote.plan.step==null && remote.agent=="codex" && remote.title==null && remote.activity.title==null &&
+                    remote.projectName==null && remote.deviceLabel=="Linux","remote progress without private fields");
+                Checks.Check(active.Rows(state.Current).Length==0,"plugin sessions take precedence");
+                pulse.ReceiveFrame(frame);
+                Checks.Check(state.Running==2,"local sync preserves remote jobs");
+                var wait=read(11,true,new object[]{new {hostId="peer",sessionId="same",status="waiting",waitingKind="permission"}});
+                pulse.ApplySnapshot(wait);
+                Checks.Check(state.Waiting==1 && state.jobs[0].NeedsAuthorization && !state.jobs[0].HasApproval &&
+                    state.VerifiedCardFor(state.jobs[0],11)==null,"remote wait without local approval access");
+                pulse.ApplySnapshot(read(12,false,new object[]{job}));
+                Checks.Check(state.jobs.Length==1 && pulse.activeToast==null,"offline removes rows without end alert");
+                pulse.ApplySnapshot(active);
+                pulse.ApplySnapshot(null);
+                Checks.Check(state.Running==1 && pulse.activeToast==null,"unreadable snapshot never implies completion");
+                pulse.ApplySnapshot(active);
+                pulse.ApplySnapshot(read(13,true,new object[0]));
+                Checks.Check(state.Running==1 && pulse.activeToast!=null && pulse.activeToast.Kind=="ended" &&
+                    state.Finished==0,"online disappearance yields neutral alert without synthetic outcome");
+                pulse.ApplySnapshot(active);
+                frame.settings.RemoteSessions=false;
+                pulse.ReceiveFrame(frame);
+                Checks.Check(!pulse.remoteTimer.IsEnabled && state.Running==1 && pulse.snapshot==null,"disable clears snapshot");
+                File.WriteAllText(path,"{");
+                Checks.Check(RemoteSnapshot.Read(path,null)==null,"malformed snapshot ignored");
+                File.WriteAllText(path,"{\"version\":2,\"updatedAt\":1,\"hosts\":[],\"activeSessions\":[]}");
+                Checks.Check(RemoteSnapshot.Read(path,null)==null,"unknown snapshot version ignored");
+            }finally{pulse.Cleanup();File.Delete(path);}
+        }
+    }
     static void CheckDispatch(bool shutdown){
         string sync="{\"type\":\"sync\",\"protocol\":1,\"at\":1,\"settings\":{\"hideIdle\":false}}\n";
         string data=sync+(shutdown?"{\"type\":\"shutdown\"}\n":"");
