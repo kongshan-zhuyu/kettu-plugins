@@ -9,6 +9,7 @@ sealed class PulseOptions {
     public int BandBrightness=100,FlowSpeed=100,Opacity=100,CollapseSeconds=6;
     public bool CapsuleMotion=true,HoverExpand=true,IdleHoverWake=true,HideIdle=true,NotifyEnd=true,NotifyWaiting=true;
     public bool ShowModel=true,ShowDuration=true,ShowPlan=true,ShowSessions=true,ShowSource=true;
+    public bool RemoteSessions=false;
     public bool Bottom=false,HideFullscreen=false,OnlyAlerts=false,Sound=false,ShowTitles=true,Preview=false;
     // V27 size tiers (small/normal/large) are rendered natively in DIPs by Capsule.
     internal double Scale {get{return 1.0;}}
@@ -171,6 +172,12 @@ sealed class PulseSync {
         bots=new BotInfo[0];sessions=new SessionRecord[0];recentDone=new RecentDoneRecord[0];
         approvals=new ApprovalCard[0];notices=new PulseNotice[0];hosts=new HostInfo[0];
     }
+    internal PulseSync WithRemote(SessionRecord[] extra){
+        if(extra.Length==0)return this;
+        var copy=(PulseSync)MemberwiseClone();
+        copy.sessions=sessions.Concat(extra).ToArray();
+        return copy;
+    }
     // Hosts can supply a reason string in place of a bare status flag.
     static string Flag(Map row,string name){
         object raw;
@@ -199,7 +206,7 @@ sealed class PulseSync {
     static readonly System.Text.RegularExpressions.Regex DeviceAlias=new System.Text.RegularExpressions.Regex(
         @"\A(?:(?:办公|工作|开发|测试|家用|家里|公司|远程|主力|备用|个人|客厅|书房)?(?:电脑|台式机|笔记本|工作站|服务器|主机|设备|机)|(?:(?:office|work|home|dev|test|studio|gaming)[ -])?(?:PC|Laptop|Desktop|Workstation|Mac(?:Book)?(?: (?:Air|Pro|Mini|Studio))?|Windows|Linux|iMac|ThinkPad|Surface(?: Pro)?))(?:[ -]?[0-9]{1,2})?\z",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant);
-    static void ResolveDevice(SessionRecord row,HostInfo[] hosts){
+    internal static void ResolveDevice(SessionRecord row,HostInfo[] hosts){
         var matches=hosts.Where(h=>String.IsNullOrEmpty(row.hostId)?h.isSelf:h.id==row.hostId).ToArray();
         var host=matches.Length==1?matches[0]:null;
         if(host!=null)row.hostIsSelf=host.isSelf;

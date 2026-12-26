@@ -7,7 +7,7 @@ const defaults = {
   align: 'center', monitor: 'primary', hoverExpand: true, collapseSeconds: '6',
   hideIdle: true, idleHoverWake: true, hideFullscreen: false, onlyAlerts: false, notifyWaiting: true,
   notifyEnd: true, sound: false, showModel: true, showDuration: true,
-  showPlan: true, showSessions: true, showSource: true, showTitles: true, preview: false
+  showPlan: true, showSessions: true, showSource: true, remoteSessions: false, showTitles: true, preview: false
 }
 
 async function optional(name, ...args) {

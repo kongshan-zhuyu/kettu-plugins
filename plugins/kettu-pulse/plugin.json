@@ -252,6 +252,13 @@
           "default": true
         },
         {
+          "key": "remoteSessions",
+          "type": "boolean",
+          "title": "显示配对电脑的活跃会话",
+          "description": "Windows 伴随程序只读本机 Kettu 的多机快照，显示远程进度和等待状态。会话离开活跃列表时仅提示结束，无法判断成功或失败。",
+          "default": false
+        },
+        {
           "key": "showSource",
           "type": "boolean",
           "title": "显示会话来源",

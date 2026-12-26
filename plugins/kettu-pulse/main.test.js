@@ -149,6 +149,16 @@ test('parent chains, missing main rows, cycles, local and remote host labels', a
   assert.equal(h.last().sessions[0].hostId, h.last().hosts[0].id)
 })
 
+test('remote snapshot access is opt-in and settings changes reach the companion', async () => {
+  const h = sandbox()
+  await h.ready()
+  assert.equal(h.last().settings.remoteSessions, false)
+  await h.change('remoteSessions', true)
+  assert.equal(h.last().settings.remoteSessions, true)
+  await h.change('remoteSessions', false)
+  assert.equal(h.last().settings.remoteSessions, false)
+})
+
 test('idle edge wake defaults on and syncs independently of capsule hover', async () => {
   const h = sandbox({ hoverExpand: false })
   await h.ready()
