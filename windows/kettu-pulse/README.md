@@ -1,6 +1,6 @@
-# Kettu Pulse 1.5.0 · Windows 原生程序
+# Kettu Pulse 1.5.1 · Windows 原生程序
 
-Kettu 通过 `native.programs` 按清单中的同仓库 Release `url`、`sha256`、`size` 自动下载、校验并托管启动独立资产 `KettuPulse.exe`（本地从源码调试时可在清单临时使用 `./bin/KettuPulse.exe`，正式插件 ZIP 根为 `plugin.json` 且不含 `bin/`；GitHub 发布不代表社区市场已上线）。会话、审批、通知和外观设置由插件通过重定向管道推送，用户无需单独启动或配对。若 1.4 仍在运行，请先从旧版托盘退出；两个版本共用 `Local\KettuPulse.Desktop.v1` 互斥体。回退至 1.4 时请先在 Kettu 停用或卸载 1.5.0。
+Kettu 通过 `native.programs` 按清单中的同仓库 Release `url`、`sha256`、`size` 自动下载、校验并托管启动独立资产 `KettuPulse.exe`（本地从源码调试时可在清单临时使用 `./bin/KettuPulse.exe`，正式插件 ZIP 根为 `plugin.json` 且不含 `bin/`；GitHub 发布不代表社区市场已上线）。会话、审批、通知和外观设置由插件通过重定向管道推送，用户无需单独启动或配对。若 1.4 仍在运行，请先从旧版托盘退出；两个版本共用 `Local\KettuPulse.Desktop.v1` 互斥体。回退至 1.4 时请先在 Kettu 停用或卸载 1.5.1。
 
 ## 构建与离屏检查
 
@@ -12,7 +12,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\kettu-pulse\bu
 
 产物位于 `windows/kettu-pulse/out/`。脚本核对 x64 架构、程序集、文件和 Win32 清单版本，随后运行 `--test`。自检通过内存流和 WPF 离屏排版、位图验证协议与展示，结果写入 `checks.txt`。测试跳过实例互斥、托盘显示、窗口显示和真实输入。真实桌面命中与 Kettu 启动集成需要另行验证。
 
-联调时可在 `out/` 中运行 `KettuPulse.exe --test <plugin.json 路径>`，附加校验 1.5 插件名称、版本、`native.programs` 与设置键。默认构建独立于插件工作树。
+联调时可在 `out/` 中运行 `KettuPulse.exe --test <plugin.json 路径>`，附加校验 1.5 插件名称、版本、`native.programs` 与设置键。构建脚本会传入仓库中的插件清单。运行 `KettuPulse.exe --check` 可单独执行离线自检。
 
 ## 数据与 UI 入口
 

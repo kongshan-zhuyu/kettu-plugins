@@ -1719,7 +1719,7 @@ partial class Pulse : Window {
     }
     [STAThread] public static int Main(string[] args){
         Desktop.Initialize();
-        if(args.Length>0 && args[0]=="--test")return Checks.Run(args.Length>1?args[1]:null);
+        if(args.Length>0 && (args[0]=="--test" || args[0]=="--check"))return Checks.Run(args.Length>1?args[1]:null);
         // Share 1.4's mutex so an older companion also excludes the native one.
         bool first;
         using(var gate=new Mutex(true,@"Local\KettuPulse.Desktop.v1",out first)){
@@ -1728,7 +1728,7 @@ partial class Pulse : Window {
                 using(var input=Console.OpenStandardInput())
                 using(var output=Console.OpenStandardOutput()){
                     if(input==Stream.Null || !Console.IsInputRedirected){
-                        Forms.MessageBox.Show("1.5.0 由 Kettu 自动托管启动，无需手动运行","Kettu Pulse");
+                        Forms.MessageBox.Show("1.5.1 由 Kettu 自动托管启动，无需手动运行","Kettu Pulse");
                         return 0;
                     }
                     if(output==Stream.Null || !Console.IsOutputRedirected)return 1;

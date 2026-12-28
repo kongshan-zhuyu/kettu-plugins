@@ -63,7 +63,7 @@ function sandbox(values = {}, sessions = []) {
     api, calls, messages, answers, listeners, timers, emit, receive,
     now: () => now,
     last: () => messages.at(-1),
-    ready: () => receive({ type: 'ready', protocol: 1, version: '1.5.0' }),
+    ready: () => receive({ type: 'ready', protocol: 1, version: '1.5.1' }),
     notice: n => emit('channel.notice', n),
     choose: ({ id, token }, decision) => receive({ type: 'approval_decision', id, token, decision }),
     change(key, value) {
@@ -124,8 +124,8 @@ test('native close asks the host to stop and tolerates a failed stop', async () 
   assert.deepEqual(h.calls.filter(([name]) => name === 'native.stop'), [['native.stop'], ['native.stop']])
 })
 
-test('1.5.0 registers synchronously, waits for ready and sends the declared defaults', async () => {
-  assert.equal(manifest.version, '1.5.0')
+test('1.5.1 registers synchronously, waits for ready and sends the declared defaults', async () => {
+  assert.equal(manifest.version, '1.5.1')
   assert.deepEqual(entry.permissions, ['sessions.summary', 'sessions.content', 'workspace.read', 'bots.manage', 'remote.hosts', 'requests.answer', 'native'])
   assert.deepEqual(entry.native, {
     start: 'auto',
@@ -133,9 +133,9 @@ test('1.5.0 registers synchronously, waits for ready and sends the declared defa
     programs: [{
       platform: 'win32',
       arch: 'x64',
-      url: 'https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.0/KettuPulse.exe',
-      sha256: '7b018d5b820e86f86a104a17e1963d5c86fe177056ed673dab5abfd444430a0e',
-      size: 501760
+      url: 'https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.1/KettuPulse.exe',
+      sha256: '0b90907976e3e60af6dd9335845ef970f7f2b9b2ae366af30551ac38f3380a11',
+      size: 557568
     }]
   })
   const [program] = entry.native.programs
@@ -143,7 +143,7 @@ test('1.5.0 registers synchronously, waits for ready and sends the declared defa
   assert.equal(Object.hasOwn(program, 'run'), false)
   assert.match(program.sha256, /^[0-9a-f]{64}$/)
   assert.ok(Number.isSafeInteger(program.size) && program.size > 0 && program.size <= 209715200)
-  assert.ok(program.url.startsWith(entry.native.source + '/releases/download/kettu-pulse-v1.5.0/'))
+  assert.ok(program.url.startsWith(entry.native.source + '/releases/download/kettu-pulse-v1.5.1/'))
   assert.equal(/[?#]/.test(program.url), false)
   const h = sandbox()
   assert.deepEqual([...h.listeners.keys()].sort(),

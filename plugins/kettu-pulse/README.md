@@ -1,6 +1,6 @@
-# Kettu Pulse 1.5.0 · Windows x64
+# Kettu Pulse 1.5.1 · Windows x64
 
-Kettu Pulse 在 Windows 灵动岛显示会话状态、Bot 分组、计划进度、待处理请求和最近结束的任务。面向 Kettu 0.1.109，使用 Kettu 管理的本机程序。启用插件并授权后，Kettu 会自动启动配套程序。请使用同一协议的 1.5.0 程序，旧版独立程序无法接收这些消息。
+Kettu Pulse 在 Windows 灵动岛显示会话状态、Bot 分组、计划进度、待处理请求和最近结束的任务。面向 Kettu 0.1.109，使用 Kettu 管理的本机程序。启用插件并授权后，Kettu 会自动启动配套程序。请使用同一协议的 1.5.1 程序，旧版独立程序无法接收这些消息。
 
 ## 配对电脑的活跃会话
 
@@ -38,13 +38,13 @@ The local Windows capsule shows session titles and activity details by default. 
 2. 标签构建的独立发布任务下载同一产物，复核 SHA-256 和字节数，创建 Release 或覆盖同名 EXE。重新运行同一标签前请确认是否允许覆盖已发布资产。
 3. 从发布任务摘要复制 `url`、`sha256`、`size` 到 `native.programs[0]`，核对 `version` 与 `homepage` 对应同一标签，再运行 `node --test plugins/kettu-pulse/main.test.js`。本地构建的哈希不能替代 CI 资产哈希。
 
-正式发布的插件包（ZIP 根目录直接为 `plugin.json`，**不含 `bin/` 目录**）不内嵌可执行文件；`native.programs[0]` 声明同仓库 `kettu-pulse-v1.5.0` Release 独立资产 `KettuPulse.exe` 的 `url`、64 位小写十六进制 `sha256` 和字节数 `size`（保留 `platform: "win32"`、`arch: "x64"`，不带 `path`），由 Kettu 安装并启用插件时自动下载、校验并托管运行（GitHub 发布不代表 Kettu 社区市场已上线）。
+正式发布的插件包（ZIP 根目录直接为 `plugin.json`，**不含 `bin/` 目录**）不内嵌可执行文件；`native.programs[0]` 声明同仓库 `kettu-pulse-v1.5.1` Release 独立资产 `KettuPulse.exe` 的 `url`、64 位小写十六进制 `sha256` 和字节数 `size`（保留 `platform: "win32"`、`arch: "x64"`，不带 `path`），由 Kettu 安装并启用插件时自动下载、校验并托管运行（GitHub 发布不代表 Kettu 社区市场已上线）。
 
 从源码本地开发调试时，可先编译 Windows 伴随程序并放到本目录 `./bin/KettuPulse.exe`，再在本地临时将 `native.programs[0]` 改为 `{ "platform": "win32", "arch": "x64", "path": "./bin/KettuPulse.exe" }` 供本地目录加载与重载。含 `path` 的清单仅用于本地开发，不要用于 GitHub 安装或发布。
 
 托盘菜单支持打开 Kettu、查看命令审批、展开当前会话、固定展开、临时避让（10 秒）、本机标题隐私开关（保存在 `%LOCALAPPDATA%\KettuPulse\show-titles.txt`）、演示通知（9 秒）、问题反馈与「停止灵动岛」。托盘里的「停止灵动岛」仅停止原生伴随进程。在 Kettu 搜索框执行「启动 Kettu Pulse 灵动岛」即可重新启动。要彻底停用，请在 Kettu 插件页关闭 Kettu Pulse 总开关。
 
-从 1.4 升级前请先处理未决请求并退出旧版托盘（共用 `Local\KettuPulse.Desktop.v1` 互斥体）；回退时先在 Kettu 停用/卸载 1.5.0 再恢复备份的 1.4.0。
+从 1.4 升级前请先处理未决请求并退出旧版托盘（共用 `Local\KettuPulse.Desktop.v1` 互斥体）；回退时先在 Kettu 停用/卸载 1.5.1 再恢复备份的 1.4.0。
 
 `kettu-pulse-stdio-v1` 使用无 BOM 的 UTF-8，每行一个 JSON 值，单条最多 1 MB。由宿主负责序列化和分行。程序发出协议版本 1 的 `ready` 后，插件立即发送完整 `sync`。会话和工作区事件在 80 毫秒窗口内合并，设置变更立即同步。最近 12 条结束记录仅保存在内存。托盘退出会发送 `close`，由插件调用 `native.stop`。同步帧超过 900,000 字节时，依次清空预览、减少较早的结束记录、缩短描述，保留审批原文。进程退出后等待新的 `ready`。协议不匹配时发送 `shutdown`。程序提交 `approval_decision` 后通过 `approval_result` 确认结果。
 
@@ -56,4 +56,4 @@ Kettu 0.1.109 starts the Windows x64 companion automatically. Pulse sends sessio
 
 Route permission notifications to the Pulse channel to review eligible single-step `execute` commands. Pulse validates each forwarded request by ID and one-time token and offers **Allow once**, **Deny**, and an entry to open Kettu—never "always allow" or auto-approval. Request identity is kept separate from session attribution: without a verified session ID from the host, Pulse displays the notice title as the session title without claiming verified session ownership, and hides the path block when empty. Inline wait buttons open a verified card only on an exact unique local match; otherwise they show an in-capsule explanation and attempt to locate the session (or its parent session when a sub-session cannot open directly).
 
-The release plugin ZIP contains `plugin.json` at its root with no embedded `bin/` folder. Instead, `native.programs` declares the standalone `KettuPulse.exe` asset from the `kettu-pulse-v1.5.0` GitHub Release of this repository (`url`, lowercase 64-hex `sha256`, and `size` in bytes, without `path`), which Kettu downloads, verifies, and manages automatically. GitHub releases do not imply Kettu Marketplace availability. For local folder debugging from source, temporarily replace `url`/`sha256`/`size` with `"path": "./bin/KettuPulse.exe"` (never publish a manifest with `path`). When upgrading from 1.4, exit the old tray app first (`Local\KettuPulse.Desktop.v1` mutex) and disable/remove the 1.4 plugin; to roll back, disable/uninstall 1.5.0 first and restore your 1.4.0 backup. Run `node --test` here for sandbox tests without a desktop process.
+The release plugin ZIP contains `plugin.json` at its root with no embedded `bin/` folder. Instead, `native.programs` declares the standalone `KettuPulse.exe` asset from the `kettu-pulse-v1.5.1` GitHub Release of this repository (`url`, lowercase 64-hex `sha256`, and `size` in bytes, without `path`), which Kettu downloads, verifies, and manages automatically. GitHub releases do not imply Kettu Marketplace availability. For local folder debugging from source, temporarily replace `url`/`sha256`/`size` with `"path": "./bin/KettuPulse.exe"` (never publish a manifest with `path`). When upgrading from 1.4, exit the old tray app first (`Local\KettuPulse.Desktop.v1` mutex) and disable/remove the 1.4 plugin; to roll back, disable/uninstall 1.5.1 first and restore your 1.4.0 backup. Run `node --test` here for sandbox tests without a desktop process.

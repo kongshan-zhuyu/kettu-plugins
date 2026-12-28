@@ -493,7 +493,7 @@ class Checks {
         var choice=(Map)json.DeserializeObject(lines[1]);
         var ping=(Map)json.DeserializeObject(lines[2]);
         Check(bytes[0]=='{' && lines.Length==4 && lines[3]=="" && output.flushes==3 &&
-            (string)ready["type"]=="ready" && (int)ready["protocol"]==1 && (string)ready["version"]=="1.5.0","ready, no BOM, LF and flush per frame");
+            (string)ready["type"]=="ready" && (int)ready["protocol"]==1 && (string)ready["version"]=="1.5.1","ready, no BOM, LF and flush per frame");
         Check((string)choice["type"]=="approval_decision" && (string)choice["decision"]=="allow_once" &&
             (string)choice["id"]=="a" && (string)choice["token"]=="t" && (string)ping["type"]=="ping" &&
             (long)ping["at"]>=now,"ordered approval_decision and ping");

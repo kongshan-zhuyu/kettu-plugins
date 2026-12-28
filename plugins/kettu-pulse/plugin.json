@@ -2,11 +2,11 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-pulse",
   "displayName": "Kettu Pulse",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Follow sessions and Bots on Windows with Kettu Pulse. The local capsule shows session titles by default. Hide them in plugin settings or the Windows system tray. Reply previews are off by default. Pulse can also show forwarded command approvals.",
   "author": { "name": "kongshan-zhuyu" },
   "license": "MIT",
-  "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.5.0",
+  "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.5.1",
   "repository": "https://github.com/kongshan-zhuyu/kettu-plugins",
   "extensions": {
     "sh.kettu": {
@@ -47,9 +47,9 @@
           {
             "platform": "win32",
             "arch": "x64",
-            "url": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.0/KettuPulse.exe",
-            "sha256": "7b018d5b820e86f86a104a17e1963d5c86fe177056ed673dab5abfd444430a0e",
-            "size": 501760
+            "url": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.1/KettuPulse.exe",
+            "sha256": "0b90907976e3e60af6dd9335845ef970f7f2b9b2ae366af30551ac38f3380a11",
+            "size": 557568
           }
         ]
       },

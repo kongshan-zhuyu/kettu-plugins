@@ -1,16 +1,16 @@
-# Kettu Pulse 1.5.0
+# Kettu Pulse 1.5.1
 
 在 Windows 桌面灵动岛查看 Kettu 会话进度、Bot 分组、计划进度、最近结束历史与本机命令审批。面向 **Kettu 0.1.98 及以上**（已在 Kettu 0.1.101 实测），采用 Kettu 原生托管模式自动运行配套 Windows x64 程序。
 
-> **发布状态说明**：GitHub Release 分发供本地或 GitHub 导入验证，**不代表 Kettu 社区市场已上线 1.5.0**。若之前使用 1.4.0 社区版或独立程序，请先阅读下方升级与回退说明。
+> **发布状态说明**：GitHub Release 分发供本地或 GitHub 导入验证，**不代表 Kettu 社区市场已上线 1.5.1**。若之前使用 1.4.0 社区版或独立程序，请先阅读下方升级与回退说明。
 
-**[1.5.0 发布页](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.5.0)** · [独立资产 KettuPulse.exe · Windows x64](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.0/KettuPulse.exe) · [SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.0/SHA256SUMS.txt) · [更新日志](CHANGELOG.md) · [插件详细说明](plugins/kettu-pulse/README.md) · [Windows 编译与验证](windows/kettu-pulse/README.md) · [English](plugins/kettu-pulse/README.md#english)
+**[1.5.1 发布页](https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.5.1)** · [独立资产 KettuPulse.exe · Windows x64](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.1/KettuPulse.exe) · [SHA256SUMS.txt](https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.1/SHA256SUMS.txt) · [更新日志](CHANGELOG.md) · [插件详细说明](plugins/kettu-pulse/README.md) · [Windows 编译与验证](windows/kettu-pulse/README.md) · [English](plugins/kettu-pulse/README.md#english)
 
-## 1.5.0 托管模式（与 1.4 独立版不同）
+## 1.5.1 托管模式（与 1.4 独立版不同）
 
-- **自动下载、校验并托管运行**：1.5.0 使用 Kettu 的 `native.programs` 机制与 `kettu-pulse-stdio-v1` 标准输入输出管道（UTF-8 无 BOM、LF 分帧）。安装插件并授权后，Kettu 会按 `plugin.json` 中声明的同仓库 `kettu-pulse-v1.5.0/KettuPulse.exe` 下载地址、SHA-256 与字节大小自动拉取、校验并托管启动 `KettuPulse.exe`（每次启动前都会重新核对文件一致性）。
-- **无需手动运行或配对**：不再需要单独双击常驻 EXE，也不再需要复制本机连接地址或手动配对。直接手动双击 1.5.0 的 `KettuPulse.exe` 只会提示由 Kettu 自动托管并退出。
-- **与旧版协议不互通**：1.4.x 独立程序无法接收 1.5.0 插件消息，且两个版本共用 `Local\KettuPulse.Desktop.v1` 单实例互斥体，升级前请先退出旧版托盘。
+- **自动下载、校验并托管运行**：1.5.1 使用 Kettu 的 `native.programs` 机制与 `kettu-pulse-stdio-v1` 标准输入输出管道（UTF-8 无 BOM、LF 分帧）。安装插件并授权后，Kettu 会按 `plugin.json` 中声明的同仓库 `kettu-pulse-v1.5.1/KettuPulse.exe` 下载地址、SHA-256 与字节大小自动拉取、校验并托管启动 `KettuPulse.exe`（每次启动前都会重新核对文件一致性）。
+- **无需手动运行或配对**：不再需要单独双击常驻 EXE，也不再需要复制本机连接地址或手动配对。直接手动双击 1.5.1 的 `KettuPulse.exe` 只会提示由 Kettu 自动托管并退出。
+- **与旧版协议不互通**：1.4.x 独立程序无法接收 1.5.1 插件消息，且两个版本共用 `Local\KettuPulse.Desktop.v1` 单实例互斥体，升级前请先退出旧版托盘。
 
 ## 发布包结构、安装目录与本地调试
 
@@ -18,7 +18,7 @@
 
 - **正式插件包与独立 EXE 资产**：
   - 正式插件 ZIP 的**根目录直接为 `plugin.json`**（包含 `main.js`、`README.md`、`LICENSE`、`assets/` 等，**不含内嵌 `bin/` 目录**）。
-  - Windows 伴随程序 `KettuPulse.exe` 作为同仓库 `kettu-pulse-v1.5.0` Release 的独立资产发布（由 GitHub Actions `windows-2022` 构建并附带构建来源证明），由 Kettu 按清单自动下载与校验。本项目构建的 EXE 未加 Windows 数字签名（`NotSigned`），可通过 `SHA256SUMS.txt` 或 `gh attestation verify KettuPulse.exe --repo kongshan-zhuyu/kettu-plugins` 核实来源与一致性。
+  - Windows 伴随程序 `KettuPulse.exe` 作为同仓库 `kettu-pulse-v1.5.1` Release 的独立资产发布（由 GitHub Actions `windows-2022` 构建并附带构建来源证明），由 Kettu 按清单自动下载与校验。本项目构建的 EXE 未加 Windows 数字签名（`NotSigned`），可通过 `SHA256SUMS.txt` 或 `gh attestation verify KettuPulse.exe --repo kongshan-zhuyu/kettu-plugins` 核实来源与一致性。
 - **安装方式与目录**：
   - 可将正式插件 ZIP 解压到固定目录（不要留在临时下载目录），例如 `%LOCALAPPDATA%\Programs\KettuPulse\plugin`（确认 `plugin.json` 直接位于该目录根下），再在 Kettu 中从该本地目录导入插件；或在 Kettu 中通过 GitHub 导入本仓库的 `plugins/kettu-pulse` 目录。审阅并授予所需权限后启用，Kettu 会自动从同仓库 Release 下载校验 `KettuPulse.exe` 并启动灵动岛。
   - 请勿向 Kettu 管理的程序目录内写入额外文件；托盘标题隐私偏好独立保存在 `%LOCALAPPDATA%\KettuPulse\show-titles.txt`。
@@ -27,13 +27,13 @@
 
 ## 从 1.4 升级与回退
 
-- **从 1.4 升级到 1.5.0**：
+- **从 1.4 升级到 1.5.1**：
   1. 先在 Kettu 主窗口处理完所有未决审批请求。
   2. 右键退出正在运行的 1.4 Windows 托盘程序（避免与 1.5 共用的 `Local\KettuPulse.Desktop.v1` 互斥体冲突）。
   3. 备份原有插件目录及旧版 `KettuPulse.exe`，在 Kettu 中停用或移除 1.4 旧版插件。
-  4. 按上方说明导入 1.5.0 插件并审阅新增权限（`workspace.read`、`bots.manage`、`remote.hosts`、`native`），确认 Kettu 自动下载校验并启动 1.5.0 托盘与灵动岛。
+  4. 按上方说明导入 1.5.1 插件并审阅新增权限（`workspace.read`、`bots.manage`、`remote.hosts`、`native`），确认 Kettu 自动下载校验并启动 1.5.1 托盘与灵动岛。
 - **回退到 1.4.0**：
-  1. 在 Kettu 中停用或卸载 1.5.0 插件，确认托管的 `KettuPulse.exe` 进程已退出。
+  1. 在 Kettu 中停用或卸载 1.5.1 插件，确认托管的 `KettuPulse.exe` 进程已退出。
   2. 恢复先前备份的 1.4.0 插件与 1.4.0 独立 `KettuPulse.exe`（`%LOCALAPPDATA%\KettuPulse\` 下的旧配置与偏好文件不受影响）。
 
 ## 功能交互与托盘用途
