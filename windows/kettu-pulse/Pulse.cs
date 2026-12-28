@@ -1092,14 +1092,47 @@ partial class Capsule : FrameworkElement {
 
     // V27 vector primitives
     static void DrawHostBadge(DrawingContext dc,double cx,double cy){
-        dc.DrawRoundedRectangle(Ink("2038BDF8"),new Pen(Ink("5938BDF8"),1),new Rect(cx-12,cy-8,24,16),4.5,4.5);
-        var pen=new Pen(Ink("38BDF8"),1.3){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
-        dc.DrawRoundedRectangle(null,pen,new Rect(cx-6,cy-5,12,7.5),1.5,1.5);
-        dc.DrawLine(pen,new Point(cx,cy+2.5),new Point(cx,cy+5));
-        dc.DrawLine(pen,new Point(cx-3,cy+5),new Point(cx+3,cy+5));
+        dc.DrawRoundedRectangle(Ink("1A94A3B8"),new Pen(Ink("3D94A3B8"),1),new Rect(cx-12,cy-8,24,16),4.5,4.5);
+        var pen=new Pen(Ink("A7B8CE"),1.25){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
+        dc.DrawRoundedRectangle(null,pen,new Rect(cx-5.3,cy-4.1,10.6,6.8),1.3,1.3);
+        dc.DrawLine(pen,new Point(cx-6.5,cy+4.1),new Point(cx+6.5,cy+4.1));
     }
     internal string HostTitle(SessionRecord row){
-        return TitlesVisible && options.ShowSource && row.deviceLabel!=null?RemotePrefix+row.deviceLabel:"远程主机";
+        return TitlesVisible && options.ShowSource && !String.IsNullOrEmpty(row.deviceLabel)?row.deviceLabel:"远程主机";
+    }
+    internal bool HasHostRemoteTag(SessionRecord row){
+        return TitlesVisible && options.ShowSource && !String.IsNullOrEmpty(row.deviceLabel);
+    }
+    void DrawRemoteHostHeaderTitle(DrawingContext dc,string title,bool showRemoteTag,string foldText,double x,double cy,double size,double rightLimit){
+        double reserved=0;
+        FormattedText tagFt=null;
+        double tagW=0,tagH=15;
+        if(showRemoteTag){
+            tagFt=Format("远程",9.5,"7C899C",false);
+            tagW=Math.Ceiling(tagFt.Width)+9;
+            reserved+=6+tagW;
+        }
+        FormattedText foldFt=null;
+        if(!String.IsNullOrEmpty(foldText)){
+            foldFt=Format(foldText,11,"8994A5",false);
+            reserved+=6+foldFt.Width;
+        }
+        double avail=Math.Max(20,rightLimit-x);
+        double maxNameW=avail>reserved+24?avail-reserved:avail;
+        var nameFt=Format(title,size,"EEF1F6",true);
+        double drawnNameW=Math.Min(nameFt.Width,maxNameW);
+        Text(dc,title,x,cy,size,"EEF1F6",maxNameW,true);
+        double curX=x+drawnNameW;
+        if(tagFt!=null && curX+6+tagW<=rightLimit){
+            curX+=6;
+            var tagRect=new Rect(curX,cy-tagH/2.0,tagW,tagH);
+            dc.DrawRoundedRectangle(Ink("0DFFFFFF"),new Pen(Ink("12FFFFFF"),0.8),tagRect,4,4);
+            dc.DrawText(tagFt,new Point(curX+(tagW-tagFt.Width)/2.0,cy-tagFt.Height/2.0-0.2));
+            curX+=tagW;
+        }
+        if(foldFt!=null && curX+6+foldFt.Width<=rightLimit){
+            dc.DrawText(foldFt,new Point(curX+6,cy-foldFt.Height/2.0));
+        }
     }
     internal string[] HostChildTitles(List<SessionRecord> children){
         var names=children.Select(c=>(TitlesVisible?SessionTitles.Clean(c.projectName):null)??c.Agent).ToArray();
@@ -2007,7 +2040,7 @@ partial class Capsule : FrameworkElement {
     double DrawDetails(DrawingContext dc,SessionRecord entry,double right,double cy,double available,double size,bool hostChild=false){
         string details=RowDetails(entry,available-10,size,hostChild);
         if(details==null)return right;
-        var ft=Format(details,size,"909BAD",false);
+        var ft=Format(details,size,hostChild?"748094":"909BAD",false);
         dc.DrawText(ft,new Point(right-ft.Width,cy-ft.Height/2));
         return right-Math.Ceiling(ft.Width)-10;
     }
@@ -2319,26 +2352,29 @@ partial class Capsule : FrameworkElement {
                 if(remote)DrawHostBadge(dc,SlotCx,hMidY);else DrawBotBadge(dc,SlotCx,hMidY);
                 double rx=RightX;
                 if(hasKids){
-                    DrawChevron(dc,rx,hMidY,!folded,remote?"38BDF8":"B7B2E8",8.0,4.3);
+                    DrawChevron(dc,rx,hMidY,!folded,remote?"9AA8BC":"B7B2E8",8.0,4.3);
                     rx-=18;
                 }
-                if(e.Main!=null && e.Main.Completion!=null){
-                    var mrec=e.Main.Completion;
-                    var mTime=Format(EndTime(mrec),11,"8994A5",false);
-                    var mStatus=Format(mrec.Label,11,mrec.Color,false);
+                var headerComp=e.Main!=null && e.Main.Completion!=null?e.Main.Completion:(remote && hasKids?e.Children[0].Completion:null);
+                if(headerComp!=null){
+                    var mTime=Format(EndTime(headerComp),11,"8994A5",false);
+                    var mStatus=Format(headerComp.Label,11,headerComp.Color,false);
                     double tx=rx-mTime.Width;
                     double sx=tx-(mTime.Width>0?10:0)-mStatus.Width;
                     dc.DrawText(mTime,new Point(tx,hMidY-mTime.Height/2.0));
                     dc.DrawText(mStatus,new Point(sx,hMidY-mStatus.Height/2.0));
                     rx=sx-8;
                 }else if(hasKids){
-                    var cFt=Format(remote?e.Children.Count+" 条 · "+EndTime(e.Children[0].Completion):String.Format("{0} 项任务",e.Children.Count),11,"8994A5",false);
+                    var cFt=Format(String.Format("{0} 项任务",e.Children.Count),11,"8994A5",false);
                     double cx=rx-cFt.Width;
                     dc.DrawText(cFt,new Point(cx,hMidY-cFt.Height/2.0));
                     rx=cx-8;
                 }
                 string bName=remote?HostTitle(e.Children[0]):HistoryBotDisplayName(e);
-                if(hasKids && folded && e.Main!=null){
+                if(remote){
+                    string foldText=hasKids && folded?String.Format("· {0} 项",e.Children.Count):null;
+                    DrawRemoteHostHeaderTitle(dc,bName,HasHostRemoteTag(e.Children[0]),foldText,TextX,hMidY,TitleSize-0.5,rx);
+                }else if(hasKids && folded && e.Main!=null){
                     var foldFt=Format(String.Format("· {0} 项",e.Children.Count),11,"8994A5",false);
                     var nameFt=Format(bName,TitleSize-0.5,"EEF1F6",true);
                     double maxNameW=Math.Max(20,rx-TextX-foldFt.Width-6);
@@ -2392,7 +2428,7 @@ partial class Capsule : FrameworkElement {
                     y+=childH+(ci<e.Children.Count-1?ChildGap:0);
                 }
                 if(lastChildMidY>badgeBottom && lastChildMidY>viewTop && badgeBottom<viewBottom){
-                    dc.DrawLine(new Pen(Ink(remote?"4738BDF8":"47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
+                    dc.DrawLine(new Pen(Ink(remote?"3394A3B8":"47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
                         new Point(SlotCx,badgeBottom),new Point(SlotCx,lastChildMidY));
                 }
                 y+=4;
@@ -2484,8 +2520,8 @@ partial class Capsule : FrameworkElement {
                 }
 
                 if(g.Remote)DrawHostBadge(dc,SlotCx,hMidY);else DrawBotBadge(dc,SlotCx,hMidY);
-                // Pure fold chevron ^/v on right (#B7B2E8, NO text!), strictly aligned to RightX
-                if(totalKids>0)DrawChevron(dc,RightX,hMidY,!folded,g.Remote?"38BDF8":"B7B2E8",8.5,4.6);
+                // Pure fold chevron ^/v on right (#B7B2E8 / #9AA8BC, NO text!), strictly aligned to RightX
+                if(totalKids>0)DrawChevron(dc,RightX,hMidY,!folded,g.Remote?"9AA8BC":"B7B2E8",8.5,4.6);
                 if(!mainActRect.IsEmpty){
                     double btnRight=totalKids>0?arrow.Left-4:RightX;
                     DrawAmberPillButton(dc,WaitButtonLabel(g.Main),btnRight,hMidY,ListHover(mainActRect));
@@ -2493,7 +2529,8 @@ partial class Capsule : FrameworkElement {
 
                 double textLimit=!mainActRect.IsEmpty?mainActRect.Left-10:(totalKids>0?RightX-28:RightX);
                 string bName=g.Remote?HostTitle(g.Children[0]):BotDisplayName(g.Bot,bi);
-                Text(dc,bName,TextX,hTopY,TitleSize,"EEF1F6",Math.Max(20,textLimit-TextX),true);
+                if(g.Remote)DrawRemoteHostHeaderTitle(dc,bName,HasHostRemoteTag(g.Children[0]),null,TextX,hTopY,TitleSize,textLimit);
+                else Text(dc,bName,TextX,hTopY,TitleSize,"EEF1F6",Math.Max(20,textLimit-TextX),true);
                 double statusRight=textLimit;
                 if(g.Remote){
                     int running=totalKids-waitKids;
@@ -2600,8 +2637,8 @@ partial class Capsule : FrameworkElement {
 
                         y+=ch+(ci<kids.Count-1?ChildGap:0);
                     }
-                    // Left淡紫引导竖线 (1.5px #47B9B1FA) precisely aligned to BOT badge center SlotCx
-                    dc.DrawLine(new Pen(Ink(g.Remote?"4738BDF8":"47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
+                    // Left引导竖线 (1.5px #3394A3B8 / #47B9B1FA) precisely aligned to badge center SlotCx
+                    dc.DrawLine(new Pen(Ink(g.Remote?"3394A3B8":"47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
                         new Point(SlotCx,badgeBottom),new Point(SlotCx,lastChildMidY));
                     y+=6;
                 }

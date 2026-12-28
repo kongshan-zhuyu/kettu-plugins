@@ -600,9 +600,10 @@ partial class Pulse {
                 var tree=cap.groups.Trees.First();
                 Checks.Check(cap.groups.Trees.Length==2 && tree.HostId=="peer" && tree.Children.Count==10 &&
                     cap.VisibleRowCount==11 && cap.CanScroll,"active remote hosts grouped independently by ID");
-                Checks.Check(cap.HostTitle(tree.Children[0])=="远程 · kongshandeMacBook-Pro" &&
+                Checks.Check(cap.HostTitle(tree.Children[0])=="kongshandeMacBook-Pro" &&
+                    cap.HasHostRemoteTag(tree.Children[0]) &&
                     cap.HostChildTitles(tree.Children).Take(3).SequenceEqual(new[]{"kettu-plugins #1","kettu-plugins #2","Codex"}),
-                    "remote host project numbering and agent fallback");
+                    "remote host deduplicated title, tag, project numbering and agent fallback");
                 string detail=cap.RowDetails(tree.Children[1],300,11,true);
                 Checks.Check(detail.Contains("gpt-6.3-astra") && !detail.Contains("远程"),"host child details omit repeated source");
                 SaveAppearanceImage(RenderOnBackdrop(cap),"remote-host-active");
@@ -615,6 +616,7 @@ partial class Pulse {
                 cap.LocalTitles=false;
                 var hidden=Checks.Draw(cap,1);
                 Checks.Check(cap.HostTitle(tree.Children[0])=="远程主机" &&
+                    !cap.HasHostRemoteTag(tree.Children[0]) &&
                     cap.HostChildTitles(tree.Children)[1]=="Codex #2" &&
                     !cap.RowDetails(tree.Children[1],300,11,true).Contains("gpt"),"remote active privacy labels");
                 tree.Children[0].deviceLabel="secret";tree.Children[0].projectName="secret";tree.Children[0].model="secret";
@@ -638,7 +640,8 @@ partial class Pulse {
                 cap.options.ShowTitles=false;
                 hidden=Checks.Draw(cap,1);
                 cap.job.projectName="private history";cap.job.deviceLabel="private host";cap.job.model="private model";
-                Checks.Check(cap.HostTitle(cap.job)=="远程主机" && hidden.SequenceEqual(Checks.Draw(cap,1)),
+                Checks.Check(cap.HostTitle(cap.job)=="远程主机" && !cap.HasHostRemoteTag(cap.job) &&
+                    hidden.SequenceEqual(Checks.Draw(cap,1)),
                     "remote history privacy unchanged pixels");
                 cap.options.ShowTitles=true;
                 cap.ScrollBy(10000);draw();
