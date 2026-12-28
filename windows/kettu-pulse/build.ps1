@@ -30,11 +30,18 @@ try {
     $version = $assembly.Version.ToString()
     $fileVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo("$out\KettuPulse.exe").FileVersion
     $manifestVersion = ([xml](Get-Content -LiteralPath "$out\pulse.manifest" -Raw)).assembly.assemblyIdentity.version
-    if ($assembly.ProcessorArchitecture -ne 'Amd64' -or $version -ne $fileVersion -or $version -ne $manifestVersion) {
+    # PowerShell Core can report ProcessorArchitecture=None. Read the PE machine directly.
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead("$out\KettuPulse.exe"))
+    try {
+        $reader.BaseStream.Position = 0x3c
+        $reader.BaseStream.Position = $reader.ReadInt32()
+        $amd64 = $reader.ReadUInt32() -eq 0x4550 -and $reader.ReadUInt16() -eq 0x8664
+    } finally { $reader.Dispose() }
+    if (-not $amd64 -or $version -ne $fileVersion -or $version -ne $manifestVersion) {
         throw 'Unexpected architecture or inconsistent assembly, file and manifest versions'
     }
-    Write-Output "KettuPulse $version $($assembly.ProcessorArchitecture) assembly, file and manifest verified"
-    $test = Start-Process -FilePath "$out\KettuPulse.exe" -WorkingDirectory $out -ArgumentList '--test' -PassThru -Wait -WindowStyle Hidden
+    Write-Output "KettuPulse $version Amd64 assembly, file and manifest verified"
+    $test = Start-Process -FilePath "$out\KettuPulse.exe" -WorkingDirectory $out -ArgumentList '--test "..\..\..\plugins\kettu-pulse\plugin.json"' -PassThru -Wait -WindowStyle Hidden
     if (Test-Path -LiteralPath "$out\checks.txt") { Get-Content -LiteralPath "$out\checks.txt" -Encoding UTF8 }
     if ($test.ExitCode -ne 0) { throw "Offline checks failed ($($test.ExitCode))" }
 } finally {

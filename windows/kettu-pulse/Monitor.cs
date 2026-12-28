@@ -14,6 +14,38 @@ using System.Windows.Interop;
 using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
 
+sealed class PulseMenuColors : Forms.ProfessionalColorTable {
+    internal static readonly Drawing.Color Surface=Drawing.Color.FromArgb(18,20,26);
+    internal static readonly Drawing.Color Text=Drawing.Color.FromArgb(231,234,240);
+    static readonly Drawing.Color Line=Drawing.Color.FromArgb(56,60,70);
+    static readonly Drawing.Color Hover=Drawing.Color.FromArgb(43,48,60);
+    public override Drawing.Color ToolStripDropDownBackground {get{return Surface;}}
+    public override Drawing.Color ImageMarginGradientBegin {get{return Surface;}}
+    public override Drawing.Color ImageMarginGradientMiddle {get{return Surface;}}
+    public override Drawing.Color ImageMarginGradientEnd {get{return Surface;}}
+    public override Drawing.Color MenuItemSelected {get{return Hover;}}
+    public override Drawing.Color MenuItemBorder {get{return Hover;}}
+    public override Drawing.Color MenuBorder {get{return Line;}}
+    public override Drawing.Color SeparatorDark {get{return Line;}}
+    public override Drawing.Color SeparatorLight {get{return Line;}}
+    public override Drawing.Color CheckBackground {get{return Hover;}}
+    public override Drawing.Color CheckSelectedBackground {get{return Hover;}}
+    public override Drawing.Color CheckPressedBackground {get{return Hover;}}
+}
+sealed class PulseMenuRenderer : Forms.ToolStripProfessionalRenderer {
+    internal PulseMenuRenderer():base(new PulseMenuColors()){RoundedEdges=false;}
+    protected override void OnRenderItemText(Forms.ToolStripItemTextRenderEventArgs e){
+        e.TextColor=e.Item.Enabled?PulseMenuColors.Text:Drawing.Color.FromArgb(148,154,168);
+        base.OnRenderItemText(e);
+    }
+    protected override void OnRenderItemCheck(Forms.ToolStripItemImageRenderEventArgs e){
+        var r=e.ImageRectangle;
+        using(var pen=new Drawing.Pen(PulseMenuColors.Text,2))
+            e.Graphics.DrawLines(pen,new[]{new Drawing.Point(r.Left+3,r.Top+8),
+                new Drawing.Point(r.Left+7,r.Top+12),new Drawing.Point(r.Left+14,r.Top+4)});
+    }
+}
+
 static class SessionTitles {
     internal static readonly string Preference=Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"KettuPulse","show-titles.txt");
@@ -142,6 +174,14 @@ partial class Pulse : Window {
     readonly ScaleTransform scale=new ScaleTransform();
     readonly TranslateTransform shift=new TranslateTransform();
     readonly Forms.NotifyIcon tray=new Forms.NotifyIcon();
+    bool panelMenu;
+    bool PanelMenuOpen {get{return ProtectPanel(menu.Visible);}}
+    bool ProtectPanel(bool visible){return visible && panelMenu;}
+    void RecheckMenuClose(bool inside,bool externalClick){
+        if(explicitPinned || approvalOpen || !ui.expanded || ui.demo)return;
+        if(!inside || externalClick)CollapseToCompact(Now,true);
+        else outsideSince=-1;
+    }
     readonly Forms.ContextMenuStrip menu=new Forms.ContextMenuStrip();
     internal readonly MonitorState state=new MonitorState();
     readonly Forms.ToolStripMenuItem listItem,pinItem,titlesItem;
@@ -317,6 +357,9 @@ partial class Pulse : Window {
             HwndSource.FromHwnd(hwnd).AddHook(WheelHook);
             ApplyWindowExStyle();
         };
+        menu.Renderer=new PulseMenuRenderer();
+        menu.BackColor=PulseMenuColors.Surface;
+        menu.ForeColor=PulseMenuColors.Text;
         info=Item("Kettu Pulse",null);
         Item("打开 Kettu",OpenApp);
         review=Item("查看命令审批（暂无待审批）",OpenApprovalFromMenu);
@@ -328,8 +371,12 @@ partial class Pulse : Window {
             pinItem.Enabled=options!=null && !approvalOpen;
             pinItem.Checked=explicitPinned;
         };
-        menu.Closed+=delegate{
-            outsideSince=-1;
+        menu.Closed+=(sender,e)=>{
+            panelMenu=false;
+            Drawing.Point cursor;
+            bool inside=hwnd!=IntPtr.Zero && Desktop.GetCursorPos(out cursor) &&
+                ActiveHoverRect(lastDisplay).Contains(cursor) && WindowFromPoint(cursor)==hwnd;
+            RecheckMenuClose(inside,e.CloseReason==Forms.ToolStripDropDownCloseReason.AppClicked && !inside);
         };
         listItem=Item("展开当前会话",delegate{
             if(options==null)return;
@@ -349,7 +396,7 @@ partial class Pulse : Window {
         Item("演示通知（9 秒）",delegate{demoUntil=Now+9;dodgeUntil=0;});
         menu.Items.Add(new Forms.ToolStripSeparator());
         Item("问题反馈与建议",OpenFeedback);
-        Item("退出 Kettu Pulse",delegate{Application.Current.Shutdown();});
+        Item("退出 Kettu Pulse",delegate{transport.RequestClose();});
         timer.Interval=TimeSpan.FromMilliseconds(50);
         timer.Tick+=delegate{Refresh();};
         if(offline)return;
@@ -381,7 +428,11 @@ partial class Pulse : Window {
         PreviewKeyDown+=(sender,e)=>{if(HandleKey(e.Key))e.Handled=true;};
         Deactivated+=delegate{OnFocusLost();};
         MouseRightButtonUp+=delegate{
-            if(ui.expanded || approvalOpen)menu.Show(Forms.Cursor.Position);
+            if(ui.expanded || approvalOpen){
+                panelMenu=true;
+                try{menu.Show(Forms.Cursor.Position);}
+                finally{if(!menu.Visible)panelMenu=false;}
+            }
         };
         timer.Start();Refresh();
     }
@@ -1526,7 +1577,7 @@ partial class Pulse : Window {
                 else if((ui.expanded || hover) && !approvalOpen)CollapseToCompact(t,false);
             }
             var bounds=sample==null?ActiveHoverRect(display):sample.bounds;
-            StepHover(t,cur,t*1000,bounds,lDown || rDown,outsideClick,menu.Visible,edge,held);
+            StepHover(t,cur,t*1000,bounds,lDown || rDown,outsideClick,PanelMenuOpen,edge,held);
         }else{
             lastLeftDown=lastRightDown=lastEscDown=false;
         }

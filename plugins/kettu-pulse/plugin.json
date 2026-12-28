@@ -28,7 +28,7 @@
         "zh-CN": {
           "title": "Kettu Pulse",
           "description": "在 Windows 灵动岛查看会话与 Bot 进度、完成提醒和本机命令审批。Kettu 自动启动本机程序，通过标准输入输出同步。",
-          "about": "Kettu 0.1.98 自动启动 Windows x64 程序，按事件同步会话进度、Bot 分组和最近结束的任务。本机灵动岛默认显示会话标题，可在插件设置或 Windows 托盘关闭。回复预览默认关闭。Pulse 频道可转达本机命令审批。"
+          "about": "Kettu 0.1.109 自动启动 Windows x64 程序，按事件同步会话进度、Bot 分组和最近结束的任务。本机灵动岛默认显示会话标题，可在插件设置或 Windows 托盘关闭。回复预览默认关闭。Pulse 频道可转达本机命令审批。"
         },
         "en": {
           "title": "Kettu Pulse",

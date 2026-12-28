@@ -369,7 +369,7 @@ async function snapshot(settings, generation) {
   const hosts = (machines || []).map(h => ({
     id: h.id, name: h.name, platform: h.platform, online: h.online === true, isSelf: !!h.isSelf
   }))
-  // SessionInfo in 0.1.98 describes sessions on this host and has no host fields.
+  // SessionInfo in 0.1.109 describes sessions on this host and has no host fields.
   if (!hosts.some(h => h.isSelf)) {
     hosts.unshift({ id: 'local', name: '本机', platform: 'win32', online: true, isSelf: true })
   }
@@ -666,20 +666,46 @@ async function onNotice(n) {
 
 // QuickJS has no TextEncoder. Count UTF-8 bytes after JSON escaping, reserving
 // the line ending and all approval fields. Never shorten a command to make it fit.
-function bytes(value) {
+const maxSyncBytes = 900000
+function bytes(value, limit = maxSyncBytes) {
+  const json = JSON.stringify(value)
+  if (typeof Buffer !== 'undefined' && Buffer.byteLength) return Buffer.byteLength(json, 'utf8')
   let size = 0
-  for (const ch of JSON.stringify(value)) {
+  for (const ch of json) {
     const code = ch.codePointAt(0)
     size += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4
-    if (size > 1000000) break
+    if (size > limit) break
   }
   return size
 }
 function fit(message) {
+  if (bytes(message) <= maxSyncBytes) return message
+  for (const row of message.sessions) row.preview = ''
+  if (bytes(message) <= maxSyncBytes) return message
+  // Remove oldest history first. Keep approval text, identities and state intact.
+  if (message.recentDone.length) {
+    let size = bytes(message, Infinity)
+    while (size > maxSyncBytes && message.recentDone.length) {
+      const item = message.recentDone.pop()
+      size -= bytes(item, Infinity) + (message.recentDone.length ? 1 : 0)
+    }
+    if (bytes(message) <= maxSyncBytes) return message
+  }
+  for (const row of message.sessions) {
+    if (row.activity) {
+      row.activity.title = row.activity.title?.slice(0, 128) ?? null
+      row.activity.detail = row.activity.detail?.slice(0, 256) ?? null
+    }
+    if (row.plan) row.plan.step = row.plan.step?.slice(0, 128) ?? null
+    row.title = row.title?.slice(0, 256) ?? null
+    row.projectName = row.projectName?.slice(0, 128) ?? null
+  }
+  if (bytes(message) <= maxSyncBytes) return message
+  // Pathological identity fields cannot be shortened safely. Reserve approvals first.
   const base = { ...message, sessions: [], bots: [], hosts: [], recentDone: [], notices: [] }
-  let left = 1000000 - 1 - bytes(base)
+  let left = maxSyncBytes - bytes(base)
   if (left < 0) return null
-  for (const key of ['hosts', 'recentDone', 'notices', 'bots', 'sessions']) {
+  for (const key of ['hosts', 'sessions', 'bots', 'notices']) {
     for (const item of message[key]) {
       const cost = bytes(item) + 1
       if (cost > left) continue
@@ -687,7 +713,7 @@ function fit(message) {
       left -= cost
     }
   }
-  return base
+  return bytes(base) <= maxSyncBytes ? base : null
 }
 
 let settingsPromise
@@ -792,7 +818,11 @@ kettu.on('settings.changed', change => {
   return sync()
 })
 kettu.on('native.exited', disconnect)
-kettu.on('native.message', ({ message }) => {
+kettu.on('native.message', async ({ message }) => {
+  if (message?.type === 'close') {
+    try { await kettu.call('native.stop') } catch { /* Already stopped or host unavailable. */ }
+    return
+  }
   if (message?.type === 'ready') {
     disconnect()
     if (message.protocol !== 1) return optional('native.send', { type: 'shutdown' })

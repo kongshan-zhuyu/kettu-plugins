@@ -306,16 +306,12 @@ partial class Capsule : FrameworkElement {
         get{
             if(HistoryOnly)return doneExpanded && TotalRows>4;
             if(!HasStructuredGroups)return TotalRows>4;
-            int count=groups.Independent.Count(s=>s.Active);
-            foreach(var g in groups.Bots){
-                if(!HasActiveBotGroup(g))continue;
-                bool folded=collapsedBots.Contains(g.Bot.id);
-                count+=g.Children.Count(c=>c.Active && (!folded || c.IsWaiting));
-                if(count>4)return true;
-            }
-            return count>4;
+            // Folding a group must never resize unrelated rows. The viewport scrolls.
+            return groups.Independent.Count(s=>s.Active)>4;
         }
     }
+    double ChildCardX {get{return SlotCx+12;}}
+    const double ChildIconOffset=16,ChildTextOffset=32,ChildIconSize=16,ChildGap=5;
     static double ChildHeight(bool compact,bool waiting){return compact?RowOneLine:waiting?54:46;}
     static double SoloHeight(bool compact){return compact?RowOneLine:50;}
 
@@ -549,7 +545,7 @@ partial class Capsule : FrameworkElement {
                 h+=2;
                 for(int ci=0;ci<e.Children.Count;ci++){
                     h+=childH;
-                    if(ci<e.Children.Count-1)h+=2;
+                    if(ci<e.Children.Count-1)h+=ChildGap;
                 }
                 h+=4;
             }
@@ -632,7 +628,7 @@ partial class Capsule : FrameworkElement {
                 y+=44;
                 if(kids.Count>0){
                     y+=2;
-                    double childCardLeft=SlotCx+12;
+                    double childCardLeft=ChildCardX;
                     for(int ci=0;ci<kids.Count;ci++){
                         var child=kids[ci];
                         bool isWait=child.IsWaiting;
@@ -649,7 +645,7 @@ partial class Capsule : FrameworkElement {
                             FlatIndex=structuredRows.Count,Waiting=isWait
                         });
                         structuredRows.Add(child);
-                        y+=ch+(ci<kids.Count-1?5:0);
+                        y+=ch+(ci<kids.Count-1?ChildGap:0);
                     }
                     y+=6;
                 }
@@ -695,7 +691,7 @@ partial class Capsule : FrameworkElement {
                     y+=2;
                     for(int i=0;i<kids.Count;i++){
                         y+=ChildHeight(compact,kids[i].IsWaiting);
-                        if(i<kids.Count-1)y+=5;
+                        if(i<kids.Count-1)y+=ChildGap;
                     }
                     y+=6;
                 }
@@ -2295,14 +2291,14 @@ partial class Capsule : FrameworkElement {
             y+=rowH;
             if(hasKids && !folded){
                 y+=2;
-                double childCardLeft=SlotCx+12;
-                double childIconCx=childCardLeft+14;
-                double childTextX=childCardLeft+28;
+                double childCardLeft=ChildCardX;
+                double childIconCx=childCardLeft+ChildIconOffset;
+                double childTextX=childCardLeft+ChildTextOffset;
                 double lastChildMidY=y;
                 for(int ci=0;ci<e.Children.Count;ci++){
                     var child=e.Children[ci];
                     var crec=child.Completion;
-                    var cRect=new Rect(childCardLeft,y,RightX+8-childCardLeft,childH-2);
+                    var cRect=new Rect(childCardLeft,y,RightX+8-childCardLeft,childH);
                     double cMidY=y+childH/2.0;
                     lastChildMidY=cMidY;
                     int childFlat=selectable?flatIdx:-1;
@@ -2312,7 +2308,7 @@ partial class Capsule : FrameworkElement {
                         bool hot=ListHover(cRect);
                         if(selected)dc.DrawRoundedRectangle(Ink("245B9AFF"),null,cRect,9,9);
                         else if(hot)dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,cRect,9,9);
-                        DrawAgentMark(dc,child,childIconCx,cMidY,14.5,false);
+                        DrawAgentMark(dc,child,childIconCx,cMidY,ChildIconSize,false);
                         string cTitle=TitlesVisible?SessionTitles.Clean(crec.title):null;
                         if(String.IsNullOrEmpty(cTitle))cTitle=child.AgentKey=="unknown"?"会话 "+(fallbackIdx+1):child.Agent;
                         var cTime=Format(EndTime(crec),10.5,"8994A5",false);
@@ -2325,7 +2321,7 @@ partial class Capsule : FrameworkElement {
                     }
                     if(selectable)flatIdx++;
                     fallbackIdx++;
-                    y+=childH+(ci<e.Children.Count-1?2:0);
+                    y+=childH+(ci<e.Children.Count-1?ChildGap:0);
                 }
                 if(lastChildMidY>badgeBottom && lastChildMidY>viewTop && badgeBottom<viewBottom){
                     dc.DrawLine(new Pen(Ink("47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
@@ -2472,9 +2468,9 @@ partial class Capsule : FrameworkElement {
 
                 if(kids.Count>0){
                     y+=2;
-                    double childCardLeft=SlotCx+12;
-                    double childIconCx=childCardLeft+16;
-                    double childTextX=childCardLeft+32;
+                    double childCardLeft=ChildCardX;
+                    double childIconCx=childCardLeft+ChildIconOffset;
+                    double childTextX=childCardLeft+ChildTextOffset;
                     double lastChildMidY=y;
                     for(int ci=0;ci<kids.Count;ci++){
                         var child=kids[ci];
@@ -2492,7 +2488,7 @@ partial class Capsule : FrameworkElement {
                             dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,cRect,10,10);
                         }
 
-                        DrawAgentMark(dc,child,childIconCx,cMidY,16,false);
+                        DrawAgentMark(dc,child,childIconCx,cMidY,ChildIconSize,false);
 
                         double textRight;
                         if(isWait && !demo){
@@ -2515,7 +2511,7 @@ partial class Capsule : FrameworkElement {
                         else Text(dc,cTitle,childTextX,y+ch*0.33,TitleSize-0.3,"EEF1F6",Math.Max(20,textRight-childTextX),true);
                         if(!compact)DrawSecondLine(dc,child,childTextX,textRight,y+ch*0.69);
 
-                        y+=ch+(ci<kids.Count-1?5:0);
+                        y+=ch+(ci<kids.Count-1?ChildGap:0);
                     }
                     // Left淡紫引导竖线 (1.5px #47B9B1FA) precisely aligned to BOT badge center SlotCx
                     dc.DrawLine(new Pen(Ink("47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},

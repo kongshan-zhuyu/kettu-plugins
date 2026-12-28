@@ -84,6 +84,25 @@ function sandbox(values = {}, sessions = []) {
   }
 }
 
+test('native asset matches the published tag and permission', () => {
+  const tag = 'kettu-pulse-v' + manifest.version
+  const [program] = entry.native.programs
+  assert.ok(entry.permissions.includes('native'))
+  assert.ok(entry.native.programs.every(p => !Object.hasOwn(p, 'path')))
+  assert.equal(manifest.homepage, manifest.repository + '/releases/tag/' + tag)
+  assert.equal(program.url, manifest.repository + '/releases/download/' + tag + '/KettuPulse.exe')
+  assert.match(program.sha256, /^[0-9a-f]{64}$/)
+})
+
+test('native close asks the host to stop and tolerates a failed stop', async () => {
+  const h = sandbox()
+  h.api['native.stop'] = () => true
+  await h.receive({ type: 'close' })
+  h.api['native.stop'] = () => { throw Error('already stopped') }
+  await h.receive({ type: 'close' })
+  assert.deepEqual(h.calls.filter(([name]) => name === 'native.stop'), [['native.stop'], ['native.stop']])
+})
+
 test('1.5.0 registers synchronously, waits for ready and sends the declared defaults', async () => {
   assert.equal(manifest.version, '1.5.0')
   assert.deepEqual(entry.permissions, ['sessions.summary', 'sessions.content', 'workspace.read', 'bots.manage', 'remote.hosts', 'requests.answer', 'native'])
@@ -569,14 +588,34 @@ test('64 live cards and 256 fingerprints retain original deadlines and reject ov
   assert.deepEqual(h.last().approvals.map(c => [c.id, c.expiresAt]), [['65', deadline], ['319', deadline]])
 })
 
-test('UTF-8 framing omits oversized rows without shortening approvals', async () => {
-  const rows = Array.from({ length: 50 }, (_, i) => ({ ...session(String(i)), title: '测'.repeat(8000) }))
-  const h = sandbox({ showTitles: true }, rows)
+test('UTF-8 budget trims preview then oldest history before descriptions in Node and QuickJS', () => {
+  for (const globals of [{}, { Buffer }]) {
+    const fitFrame = vm.runInNewContext(source + '\nfit', {
+      ...globals, kettu: { on() {}, call: async () => null }
+    })
+    const row = { id: 'a', state: 'waiting', preview: '测'.repeat(310000), activity: { detail: '长'.repeat(500) } }
+    const data = { sessions: [row], recentDone: [{ id: 'new' }], approvals: [{ token: 'abc' }] }
+    assert.equal(fitFrame(data).recentDone.length, 1)
+    assert.equal(row.preview, '')
+    data.recentDone.push({ id: 'old', title: '测'.repeat(300000) })
+    const result = fitFrame(data)
+    assert.deepEqual(result.recentDone, [{ id: 'new' }])
+    assert.equal(result.sessions[0].activity.detail.length, 500)
+    assert.equal(result.approvals[0].token, 'abc')
+    assert.ok(Buffer.byteLength(JSON.stringify(result), 'utf8') <= 900000)
+  }
+})
+
+test('UTF-8 framing trims oversized descriptions without shortening approvals', async () => {
+  const rows = Array.from({ length: 50 }, (_, i) => ({ ...session(String(i)), title: '测'.repeat(8000),
+    activity: { kind: 'execute', detail: '🚀'.repeat(6000) } }))
+  const h = sandbox({ showTitles: true, preview: true }, rows)
   const command = '文'.repeat(2048)
   await h.notice(request('r', { command }))
   await h.ready()
-  assert.ok(Buffer.byteLength(JSON.stringify(h.last()) + '\n') <= 1000000)
-  assert.ok(h.last().sessions.length > 0 && h.last().sessions.length < 50)
+  assert.ok(Buffer.byteLength(JSON.stringify(h.last()) + '\n') <= 900000)
+  assert.equal(h.last().sessions.length, 50)
+  assert.ok(h.last().sessions.every(s => s.preview === '' && s.state === 'running' && s.activity.detail.length <= 256))
   assert.equal(h.last().approvals[0].command, command)
 })
 

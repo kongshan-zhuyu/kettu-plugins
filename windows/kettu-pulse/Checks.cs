@@ -194,9 +194,9 @@ class Checks {
         Check(state.jobs[0].CompactDuration(141000)=="等 1s" && sample(true).CompactDuration(141000)==null,
             "new wait resets clock and missing wait timestamp never uses turn start");
 
-        var rows=Enumerable.Range(0,5).Select(i=>new SessionRecord{id="s"+i,title="任务"+i,state="running",
+        var rows=Enumerable.Range(0,6).Select(i=>new SessionRecord{id="s"+i,title="任务"+i,state="running",
             origin=i==0?"bot_work":"user",botId=i==0?"dev":null}).ToArray();
-        var cap=new Capsule{expanded=true,active=4,waiting=1,job=rows[0],others=rows.Skip(1).ToArray(),now=141000};
+        var cap=new Capsule{expanded=true,active=5,waiting=1,job=rows[0],others=rows.Skip(1).ToArray(),now=141000};
         rows[0].waiting=true;
         cap.groups=new SessionGroups(new PulseSync{bots=new[]{new BotInfo{id="dev",name="Dev"}},sessions=rows});
         foreach(string kind in new[]{"child","solo","flat"}){
@@ -243,8 +243,8 @@ class Checks {
         var cap=new Capsule{job=rows[0],others=rows.Skip(1).ToArray(),groups=new SessionGroups(frame),
             expanded=true,active=4,waiting=1,approvalCount=1};
         var normal=Draw(cap,1);
-        Check(cap.CompactRows && cap.RowRect(0).Height==Capsule.RowOneLine &&
-            cap.RowRect(4).Height==Capsule.RowOneLine,"five visible Bot and independent sessions use one line");
+        Check(!cap.CompactRows && cap.RowRect(0).Height==54 &&
+            cap.RowRect(4).Height==50,"fifth visible Bot row keeps independent rows at full height");
         var left=new Point(cap.Pad+12,cap.FooterTop+20);
         var right=new Point(cap.OpenKettuRect.Right-12,left.Y);
         Check(cap.FooterCountText=="共 5 个会话" && !cap.HitCollapseButton(left) && !cap.HitOpenKettu(left) && cap.HitOpenKettu(right) &&
@@ -263,7 +263,7 @@ class Checks {
         cap.ToggleBotCollapse("dev");
         Draw(cap,1);
         Check(cap.FooterCountText=="共 5 个会话" && !cap.CompactRows && cap.VisibleRowCount==4 && cap.RowRect(0).Height==54 &&
-            cap.RowRect(3).Height==50 && !cap.WaitActionRect(0).IsEmpty,"fold retains waiting child and restores four two-line rows");
+            cap.RowRect(3).Height==50 && !cap.WaitActionRect(0).IsEmpty,"fold retains waiting child without resizing other rows");
     }
     static void ScrollList(){
         CheckListFooter();DeviceLabels();CompactDetails();
@@ -474,6 +474,12 @@ class Checks {
         Check((string)choice["type"]=="approval_decision" && (string)choice["decision"]=="allow_once" &&
             (string)choice["id"]=="a" && (string)choice["token"]=="t" && (string)ping["type"]=="ping" &&
             (long)ping["at"]>=now,"ordered approval_decision and ping");
+        var closeOutput=new RecordedOutput();
+        using(var channel=new NativeStdio(Stream.Null,closeOutput)){
+            Check(Pulse.TestMenu(channel),"dark menu, outside close, pin and native exit");
+        }
+        Check(Encoding.UTF8.GetString(closeOutput.ToArray())=="{\"type\":\"close\"}\n" && closeOutput.flushes==1,
+            "tray exit sends and flushes close");
         var concurrent=new RecordedOutput();
         using(var channel=new NativeStdio(Stream.Null,concurrent)){
             System.Threading.Tasks.Parallel.For(0,24,i=>{
@@ -519,6 +525,27 @@ partial class Pulse {
     [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.U1)]
     static extern bool CreateSymbolicLink(string link,string target,int flags);
+    internal static bool TestMenu(NativeStdio channel){
+        var window=new Pulse(channel,true);
+        try{return window.TestMenu();}
+        finally{window.Cleanup();}
+    }
+    bool TestMenu(){
+        if(ProtectPanel(true))return false;
+        panelMenu=true;
+        if(!ProtectPanel(true) || ProtectPanel(false))return false;
+        panelMenu=false;
+        ui.expanded=hover=true;
+        RecheckMenuClose(true,false);
+        if(!hover || !(menu.Renderer is PulseMenuRenderer) || !Topmost)return false;
+        explicitPinned=true;
+        RecheckMenuClose(false,true);
+        if(!hover || !explicitPinned)return false;
+        explicitPinned=false;
+        RecheckMenuClose(false,false);
+        menu.Items[menu.Items.Count-1].PerformClick();
+        return !hover && listUntil==0 && !PanelMenuOpen;
+    }
     internal static void CheckRemote(){
         string path=Path.GetTempFileName();
         using(var transport=new NativeStdio(Stream.Null,Stream.Null)){

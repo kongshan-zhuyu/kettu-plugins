@@ -36,6 +36,7 @@ sealed class NativeStdio : IDisposable {
             (decision!="allow_once" && decision!="deny"))return false;
         return Send(new {type="approval_decision",id,token,decision});
     }
+    internal bool RequestClose(){return Send(new {type="close"});}
     internal bool Ping(){return Send(new {type="ping",at=NowMs});}
     bool Send(object frame){
         if(Volatile.Read(ref stopped)!=0)return false;
