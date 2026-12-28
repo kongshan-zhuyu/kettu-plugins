@@ -81,23 +81,24 @@ class Checks {
         var samples=new[]{
             new[]{"gpt-5.2-codex","gpt-5.2-codex"},new[]{"gpt-4o-mini","gpt-4o-mini"},
             new[]{"gpt-7-nova","gpt-7-nova"},new[]{"kimi-k3","kimi-k3"},
-            new[]{"gateway/v2/gemini-5-argon-latest","gemini-5-argon"},
+            new[]{"gateway/v2/gemini-5-argon-latest","gemini-5-argon-latest"},
             new[]{"kettu-provider:1111/gpt-6.2-astra","gpt-6.2-astra"},
-            new[]{"howtofix/deepseek-v4.1-flash-1214","deepseek-v4.1-flash"},
+            new[]{"howtofix/deepseek-v4.1-flash-1214","deepseek-v4.1-flash-1214"},
             new[]{"gemini-4-neon","gemini-4-neon"},new[]{"o3-mini","o3-mini"},
-            new[]{"gpt-5.2-2025-12-11-preview","gpt-5.2"},
-            new[]{"claude-sonnet-4-5-20250929","claude-sonnet-4-5"},
+            new[]{"gpt-5.2-2025-12-11-preview","gpt-5.2-2025-12-11-preview"},
+            new[]{"claude-sonnet-4-5-20250929","claude-sonnet-4-5-20250929"},
+            new[]{"provider/Model_X-20261214","Model_X-20261214"},
             new[]{"new_model 2.0","new_model 2.0"},new[]{"provider/",null}
         };
         foreach(string raw in new[]{"","  ","provider/","a\nb",@"dir\file","https://gateway/model","a@b/model",
             "sk-example","provider/ghp_example","gho_example","github_pat_example","Bearer secret",
-            "bad!name","bad:name",new string('a',81)})
-            Check(new SessionRecord{model=raw}.CompactModel()==null,"invalid model suppressed");
-        Check(new SessionRecord{model="gpt-7-nova"}.CompactModel()=="GPT-7-nova" &&
-            new SessionRecord{model="gemini-5-argon"}.CompactModel()=="Gemini 5-argon" &&
-            new SessionRecord{model="claude-opus-5-5-latest"}.CompactModel()=="Opus 5.5" &&
-            new SessionRecord{model="howtofix/deepseek-v4.1-flash-1214"}.CompactModel()=="DeepSeek v4.1-flash",
-            "future model formatting without a family whitelist");
+            "/tmp/name","../name","C:/dir/model","provider/../name","bad!name","bad:name",new string('a',81)})
+            Check(new SessionRecord{model=raw}.ModelLabel()==null,"invalid model suppressed");
+        foreach(string name in new[]{"gpt-7-nova","gemini-5-argon","claude-opus-5-5-latest","deepseek-v4.1-flash-1214",
+            "Model_X-20261214","Claude-Sonnet-4-5-2025-09-29-preview"}){
+            var row=new SessionRecord{model="gateway/provider/"+name};
+            Check(cap.RowDetails(row,500,11)=="本机 · "+name,"verbatim model in details "+name);
+        }
         var main=new SessionRecord{id="lead",botId="dev",origin="bot_main",state="running"};
         var child=new SessionRecord{id="task",botId="dev",origin="bot_work",state="running"};
         var grouped=new Capsule{expanded=true,active=2,job=main,others=new[]{child},
@@ -181,13 +182,13 @@ class Checks {
         remote=parse("remote-id","kongshandeMacBook-Pro.local",true);
         Check(cap.SourceLabel(remote)=="远程 · kongshandeMacBook-Pro" &&
             cap.SourceLabel(parse("remote-id","  My   Mac.LOCAL ",true))=="远程 · My Mac","normalized paired names");
-        string medium=cap.RowDetails(remote,165,11);
-        Check(medium!=null && medium.StartsWith("远程 · k") && medium.Contains("… · Neon 4"),"long host shares space with remote model");
+        string medium=cap.RowDetails(remote,205,11);
+        Check(medium!=null && medium.StartsWith("远程 · k") && medium.Contains("… · gemini-4-neon"),"long host shares space with remote model");
         string narrow=cap.RowDetails(remote,90,11);
         Check(narrow!=null && narrow.StartsWith("远程 · k") && narrow.EndsWith("… · 1m"),"remote source elided before dropping duration");
         Check(cap.RowDetails(remote,30,11)=="远程","extremely narrow remote source remains intact");
-        Check(cap.RowDetails(local,300,11)=="本机 · Neon 4 · 1m" &&
-            Enumerable.Range(40,100).Any(w=>cap.RowDetails(local,w,11)=="Neon 4 · 1m"),"drop local label before model or duration");
+        Check(cap.RowDetails(local,300,11)=="本机 · gemini-4-neon · 1m" &&
+            Enumerable.Range(40,100).Any(w=>cap.RowDetails(local,w,11)=="gemini-4-neon · 1m"),"drop local label before model or duration");
         cap.job=remote;
         foreach(int count in new[]{1,3,5}){
             cap.others=Enumerable.Range(1,count-1).Select(n=>new SessionRecord{id="s"+n,state="running"}).ToArray();
@@ -226,12 +227,12 @@ class Checks {
             var row=rows[kind=="child"?0:1];
             var plain=Draw(cap,1);
             double height=cap.CardHeight;
-            row.model="claude-sonnet-4-5-20250929";
-            Check(row.CompactModel()=="Sonnet 4.5" && !plain.SequenceEqual(Draw(cap,1)),kind+" compact public model");
+            row.model="gateway/kimi-k3-1214";
+            Check(row.ModelLabel()=="kimi-k3-1214" && !plain.SequenceEqual(Draw(cap,1)),kind+" compact public model");
             row.model="proxy/sk-example";
-            Check(row.CompactModel()==null && plain.SequenceEqual(Draw(cap,1)),kind+" reject credential suffix");
+            Check(row.ModelLabel()==null && plain.SequenceEqual(Draw(cap,1)),kind+" reject credential suffix");
             row.model="gemini-4-neon";
-            Check(row.CompactModel()=="Neon 4" && !plain.SequenceEqual(Draw(cap,1)),kind+" compact Neon 4 visible");
+            Check(row.ModelLabel()=="gemini-4-neon" && !plain.SequenceEqual(Draw(cap,1)),kind+" compact gemini-4-neon visible");
             cap.options.ShowModel=false;
             Check(plain.SequenceEqual(Draw(cap,1)),kind+" compact hide model");
             cap.options.ShowModel=true;
@@ -534,6 +535,7 @@ class Checks {
             Protocol();
             if(manifest!=null)Manifest(manifest);
             Pulse.CheckRemote();
+            Pulse.CheckHostTrees();
             Pulse.CheckNative();
             Layout();ScrollList();ModelPrivacy();VisualSettings();RenderList();Render();
             Check(new FileInfo("preview.png").Length>2048,"WPF rendered");
@@ -568,6 +570,83 @@ partial class Pulse {
         RecheckMenuClose(false,false);
         menu.Items[menu.Items.Count-1].PerformClick();
         return !hover && listUntil==0 && !PanelMenuOpen;
+    }
+    internal static void CheckHostTrees(){
+        using(var transport=new NativeStdio(Stream.Null,Stream.Null)){
+            string launched=null;
+            var pulse=new Pulse(transport,true,uri=>launched=uri,()=>launched="fallback");
+            try{
+                var cap=pulse.ui;
+                var frame=new PulseSync{hosts=new[]{new HostInfo{id="local",isSelf=true,online=true},
+                    new HostInfo{id="peer",name="kongshandeMacBook-Pro.local",online=true},
+                    new HostInfo{id="other",name="Studio",online=true}}};
+                frame.settings.RemoteSessions=true;
+                frame.settings.NotifyEnd=false;
+                pulse.ReceiveFrame(frame);
+                var rows=Enumerable.Range(1,10).Select(i=>new RemoteSnapshot.Row{
+                    hostId="peer",sessionId="s"+i,agentId="codex",project=i==3?null:"kettu-plugins",
+                    model="gateway/gpt-6.3-astra",status=i==2?"waiting":"running",phase="edit",
+                    startedAt=NativeStdio.NowMs-60000}).ToArray();
+                var other=new RemoteSnapshot.Row{hostId="other",sessionId="s1",status="running",agentId="claude"};
+                Action<long,RemoteSnapshot.Row[]> apply=(at,active)=>pulse.ApplySnapshot(new RemoteSnapshot{
+                    updatedAt=at,hosts=frame.hosts,activeSessions=active});
+                apply(1,rows.Concat(new[]{other}).ToArray());
+                pulse.TogglePin();
+                pulse.Present(1,false);
+                cap.LocalTitles=true;
+                Action draw=()=>Checks.Draw(cap,1);
+                Action<Point> click=pt=>{pulse.PressAt(pt,1);pulse.ReleaseAt(pt);draw();};
+                draw();
+                var tree=cap.groups.Trees.First();
+                Checks.Check(cap.groups.Trees.Length==2 && tree.HostId=="peer" && tree.Children.Count==10 &&
+                    cap.VisibleRowCount==11 && cap.CanScroll,"active remote hosts grouped independently by ID");
+                Checks.Check(cap.HostTitle(tree.Children[0])=="远程 · kongshandeMacBook-Pro" &&
+                    cap.HostChildTitles(tree.Children).Take(3).SequenceEqual(new[]{"kettu-plugins #1","kettu-plugins #2","Codex"}),
+                    "remote host project numbering and agent fallback");
+                string detail=cap.RowDetails(tree.Children[1],300,11,true);
+                Checks.Check(detail.Contains("gpt-6.3-astra") && !detail.Contains("远程"),"host child details omit repeated source");
+                SaveAppearanceImage(RenderOnBackdrop(cap),"remote-host-active");
+                var head=new Point(80,Capsule.Header+20);
+                click(head);
+                Checks.Check(cap.VisibleRowCount==2 && !cap.WaitActionRect(0).IsEmpty && launched==null,
+                    "remote header fold retains waiting row and separate host");
+                click(new Point(cap.RightX-4,head.Y));
+                Checks.Check(cap.VisibleRowCount==11,"remote arrow expands group");
+                cap.LocalTitles=false;
+                var hidden=Checks.Draw(cap,1);
+                Checks.Check(cap.HostTitle(tree.Children[0])=="远程主机" &&
+                    cap.HostChildTitles(tree.Children)[1]=="Codex #2" &&
+                    !cap.RowDetails(tree.Children[1],300,11,true).Contains("gpt"),"remote active privacy labels");
+                tree.Children[0].deviceLabel="secret";tree.Children[0].projectName="secret";tree.Children[0].model="secret";
+                Checks.Check(hidden.SequenceEqual(Checks.Draw(cap,1)),"remote active privacy unchanged pixels");
+                cap.LocalTitles=true;
+                cap.ScrollBy(10000);draw();
+                click(new Point(80,cap.RowRect(10).Top+12));
+                Checks.Check(launched=="kettu://session/other/s1","scrolled remote child navigates to correct peer");
+                apply(2,rows);
+                apply(3,new RemoteSnapshot.Row[0]);
+                pulse.Present(2,false);draw();
+                Checks.Check(cap.HistoryOnly && cap.VisibleRowCount==3 && cap.job.Completion.outcome=="ended" &&
+                    cap.job.projectName=="kettu-plugins" && cap.job.ModelLabel()=="gpt-6.3-astra","recent remote group preserves project and model");
+                click(head);
+                Checks.Check(cap.VisibleRowCount==0,"recent remote header folds all children");
+                click(head);
+                Checks.Check(cap.VisibleRowCount==3,"recent remote header reopens");
+                click(new Point(70,cap.FooterTop-26));
+                Checks.Check(cap.doneExpanded && cap.VisibleRowCount==10 && cap.CanScroll,"older remote history groups all children");
+                SaveAppearanceImage(RenderOnBackdrop(cap),"remote-host-history");
+                cap.options.ShowTitles=false;
+                hidden=Checks.Draw(cap,1);
+                cap.job.projectName="private history";cap.job.deviceLabel="private host";cap.job.model="private model";
+                Checks.Check(cap.HostTitle(cap.job)=="远程主机" && hidden.SequenceEqual(Checks.Draw(cap,1)),
+                    "remote history privacy unchanged pixels");
+                cap.options.ShowTitles=true;
+                cap.ScrollBy(10000);draw();
+                var last=cap.RowRect(9);
+                click(new Point(80,last.Top+last.Height/2));
+                Checks.Check(launched=="kettu://session/peer/s1","scrolled older remote history child navigation");
+            }finally{pulse.Cleanup();}
+        }
     }
     internal static void CheckRemote(){
         string path=Path.GetTempFileName();
@@ -613,11 +692,11 @@ partial class Pulse {
                     remote.Key!=local.Key && SessionUri(remote)=="kettu://session/peer/same","paired only, dedup, host-scoped routing");
                 Checks.Check(remote.phase=="execute" && remote.plan.done==1 && remote.plan.total==3 &&
                     remote.plan.step==null && remote.agent=="codex" && remote.title==null && remote.activity.title==null &&
-                    remote.projectName==null && remote.deviceLabel=="Linux","remote progress without private fields");
+                    remote.projectName=="private" && remote.deviceLabel=="Linux","remote project without activity text or plan step");
                 var cap=new Capsule();
-                Checks.Check(cap.RowDetails(remote,400,11).Contains("远程 · Linux · GPT-7-nova"),"remote model and paired label");
+                Checks.Check(cap.RowDetails(remote,400,11).Contains("远程 · Linux · gpt-7-nova-preview"),"remote model and paired label");
                 cap.options.ShowModel=false;
-                Checks.Check(!cap.RowDetails(remote,400,11).Contains("GPT"),"remote model switched off");
+                Checks.Check(!cap.RowDetails(remote,400,11).Contains("gpt"),"remote model switched off");
                 cap.options.ShowModel=true;cap.LocalTitles=false;
                 Checks.Check(cap.RowDetails(remote,400,11)=="远程","remote model and host privacy");
                 Checks.Check(active.Rows(state.Current).Length==0,"plugin sessions take precedence");
@@ -637,7 +716,12 @@ partial class Pulse {
                 var changed=read(11,true,new object[]{job});
                 changed.activeSessions[0].model="provider/kimi-k3";
                 pulse.ApplySnapshot(changed);
-                Checks.Check(state.jobs.Single(s=>!s.Local).CompactModel()=="kimi-k3","model-only change refreshes remote row");
+                Checks.Check(state.jobs.Single(s=>!s.Local).ModelLabel()=="kimi-k3","model-only change refreshes remote row");
+                changed=read(11,true,new object[]{job});
+                changed.activeSessions[0].model="provider/kimi-k3";
+                changed.activeSessions[0].project="new project";
+                pulse.ApplySnapshot(changed);
+                Checks.Check(state.jobs.Single(s=>!s.Local).projectName=="new project","project-only snapshot change refreshes host child");
                 var wait=read(11,true,new object[]{new {hostId="peer",sessionId="same",status="waiting",waitingKind="permission"}});
                 pulse.ApplySnapshot(wait);
                 Checks.Check(state.Waiting==1 && state.jobs[0].NeedsAuthorization && !state.jobs[0].HasApproval &&
@@ -749,6 +833,9 @@ partial class Pulse {
                 File.WriteAllText(path,json.Serialize(new {version=1,updatedAt=21,
                     hosts=Enumerable.Range(0,65).Select(i=>new {id="p"+i}).ToArray(),activeSessions=new object[0]}));
                 Checks.Check(RemoteSnapshot.Read(path,null)==null,"snapshot host count bounded");
+                foreach(string bad in new[]{"bad\nproject",new string('x',129)})
+                    Checks.Check(read(21,true,new object[]{new {hostId="peer",sessionId="x",status="running",project=bad}})==null,
+                        "invalid remote project rejected");
                 Checks.Check(read(21,true,new object[]{new {hostId="peer",sessionId="x",status="running",model=new string('x',121)}})==null,
                     "oversize snapshot model rejected");
                 Checks.Check(read(21,true,Enumerable.Repeat<object>(job,513).ToArray())==null &&
@@ -839,12 +926,13 @@ partial class Pulse {
                 Checks.Check(launches.Last()==prefix+"row16","scrolled compact row target");
                 var main=new SessionRecord{id="main",botId="dev",origin="bot_main",hostId="peer",state="running"};
                 var work=new SessionRecord{id="work",botId="dev",origin="bot_work",hostId="peer",state="running"};
-                window.state.Next(new PulseSync{sessions=new[]{main,work},hosts=new[]{new HostInfo{id="peer",online=true}}},0,1);
+                main.hostIsSelf=work.hostIsSelf=true;
+                window.state.Next(new PulseSync{sessions=new[]{main,work},hosts=new[]{new HostInfo{id="peer",isSelf=true,online=true}}},0,1);
                 var bot=new BotInfo{id="dev",sessionId="main",name="Dev"};
                 cap.groups=new SessionGroups(new PulseSync{bots=new[]{bot},sessions=new[]{work,main}});
                 cap.job=work;cap.others=new[]{main};draw();
                 click(new Point(85,60));click(point(0));
-                Checks.Check(launches.Count==5 && launches[3]==prefix+"peer/main" && launches[4]==prefix+"peer/work",
+                Checks.Check(launches.Count==5 && launches[3]==prefix+"main" && launches[4]==prefix+"work",
                     "Bot main text and child row route independently");
                 var arrow=new Point(cap.RightX-4,60);
                 click(arrow);draw();
@@ -854,6 +942,13 @@ partial class Pulse {
                 cap.groups=new SessionGroups(new PulseSync{bots=new[]{bot},sessions=new[]{work,main}});
                 draw();click(new Point(85,60));
                 Checks.Check(launches.Count==5 && fallback==2,"no Bot id substitution");
+                main.hostIsSelf=work.hostIsSelf=false;
+                window.state.Next(new PulseSync{sessions=new[]{main,work},hosts=new[]{new HostInfo{id="peer",online=true}}},0,1);
+                cap.groups=new SessionGroups(new PulseSync{bots=new[]{bot},sessions=new[]{work,main}});
+                draw();click(new Point(85,60));draw();
+                Checks.Check(cap.VisibleRowCount==0 && launches.Count==5 && !cap.collapsedBots.Contains("dev"),
+                    "remote Bot sessions fold under their own host without launching a local Bot");
+                click(new Point(85,60));draw();
                 cap.groups=null;cap.job=work;cap.others=Empty;
                 work.waiting=true;work.waitingKind="permission";draw();
                 var wait=cap.WaitActionRect(0);
@@ -914,7 +1009,7 @@ partial class Pulse {
                 Checks.Check(launches.Last()==prefix+"main","WorkspaceBot session id works without listed local main");
                 work.hostId="peer";work.hostIsSelf=false;
                 cap.groups=new SessionGroups(new PulseSync{bots=new[]{bot},sessions=new[]{work,remote}});
-                cap.others=new[]{remote};draw();click(new Point(85,60));
+                cap.others=new[]{remote};draw();click(point(0));
                 Checks.Check(launches.Count==11 && fallback==6,"unresolved remote Bot host falls back to app only");
             }finally{window.Cleanup();}
         }
@@ -1076,10 +1171,21 @@ partial class Pulse {
                 Checks.Check(w.ui.expanded,mode+" reentry enables hover again");
                 w.StepHover(5.43,away,5430,f.bounds,buttonsDown:true,outsideClick:true);
                 Checks.Check(!w.ui.expanded,mode+" unpinned outside click still collapses");
+                w.listUntil=6;tick(5.431,away);
+                Checks.Check(w.ui.expanded,mode+" temporary list opens before global Escape");
+                f.escapeDown=true;tick(5.432,away);
+                Checks.Check(!w.ui.expanded && w.listUntil==0,mode+" global Escape closes temporary list");
+                f.escapeDown=false;
                 w.TogglePin();tick(5.44,edge);
+                Checks.Check(w.HandleKey(System.Windows.Input.Key.Escape) && w.explicitPinned && w.ui.expanded &&
+                    w.openerMode==OpenerMode.Pinned,mode+" window Escape preserves pin");
                 w.OnFocusLost();tick(5.45,away);
                 Checks.Check(w.explicitPinned && w.ui.expanded && w.ui.explicitPinned && !w.interactiveFocused &&
                     w.openerMode==OpenerMode.Pinned,mode+" focus loss releases focus without unpinning");
+                f.escapeDown=true;tick(5.451,away);
+                Checks.Check(w.lastEscDown && w.explicitPinned && w.ui.expanded && w.ui.explicitPinned &&
+                    w.openerMode==OpenerMode.Pinned,mode+" global Escape after focus loss preserves pin");
+                f.escapeDown=false;tick(5.452,away);
                 w.StepHover(5.46,away,5460,f.bounds,buttonsDown:true,outsideClick:true);
                 tick(5.47,away);
                 Checks.Check(w.explicitPinned && w.ui.expanded && w.openerMode==OpenerMode.Pinned,
@@ -1454,7 +1560,9 @@ partial class Pulse {
         Present(7,false,at+7000);
         Checks.Draw(ui,1);
         Checks.Check(!ui.HistoryOnly && ui.VisibleRowCount==2 && ui.others.All(r=>!r.Ended) &&
-            ui.recentDone.Length==11 && !ui.doneExpanded && !ui.WaitActionRect(0).IsEmpty,mode+" resumed session excluded and waiting action retained");
+            ui.recentDone.Length==11 && !ui.doneExpanded && ui.WaitActionRect(0).IsEmpty &&
+            !ui.WaitActionRect(1).IsEmpty && ui.RowIdentity(1)=="row:"+frame.sessions[1].Key,
+            mode+" resumed remote session excluded and independent waiting action retained below host");
         if(mode==PulseMode.Classic)SaveAppearanceImage(RenderOnBackdrop(ui),"history-active");
         ui.doneExpanded=true;
         Checks.Draw(ui,1);
@@ -2071,7 +2179,7 @@ partial class Pulse {
         Checks.Check(singleCap.IsSingleExpanded && singleCap.CardWidth==396,"V27 single task card width 396");
         double hSingleCompact=singleCap.CardHeight;
         var singleImg=RenderOnBackdrop(singleCap,24);
-        Checks.Check(singleCap.RowDetails(singleJob,300,11)=="本机 · GPT-5.2-codex · 1m","single task inline details");
+        Checks.Check(singleCap.RowDetails(singleJob,300,11)=="本机 · gpt-5.2-codex · 1m","single task inline details");
         var noPlanJob=new SessionRecord{id="np",agent="codex",model="gpt-5.2-codex",title="普通对话任务",state="running",doing=true,activity=new SessionActivity{kind="think"}};
         singleCap.job=noPlanJob;
         Checks.Check(singleCap.CardHeight<hSingleCompact,"V27 single task without plan omits progress bar");

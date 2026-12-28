@@ -78,36 +78,13 @@ sealed partial class SessionRecord {
     static readonly Regex Credential=new Regex(
         @"(?:^|[/ .:_-])(?:sk-|gh[pousr]_|github_pat_|bearer |xox[baprs]-|AKIA|AIza)",
         RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
-    static readonly Regex ModelSuffix=new Regex(
-        @"-(?:preview|latest|[0-9]{4}-?[0-9]{2}-?[0-9]{2}|(?:0[1-9]|1[012])(?:0[1-9]|[12][0-9]|3[01]))\z",
-        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     internal string ModelLabel(){
         if(String.IsNullOrWhiteSpace(model) || model.Length>80 || model.Any(Char.IsControl) ||
             model.Contains(@"\") || model.Contains("://") || model.Contains("@") || Credential.IsMatch(model))return null;
         int start=model.LastIndexOf('/')+1;
-        if(start>0 && !Regex.IsMatch(model.Substring(0,start),@"\A[\p{L}\p{Nd}._ :/-]+\z"))return null;
+        if(start>0 && !Regex.IsMatch(model.Substring(0,start),@"\A(?:[\p{L}\p{Nd}_-][\p{L}\p{Nd}._ -]*(?::[\p{L}\p{Nd}._-]+)?/)+\z"))return null;
         string name=model.Substring(start).Trim();
         if(!Regex.IsMatch(name,@"\A[\p{L}\p{Nd}][\p{L}\p{Nd}._ -]*\z"))return null;
-        while(ModelSuffix.IsMatch(name))name=ModelSuffix.Replace(name,"").TrimEnd();
-        return name;
-    }
-    internal string CompactModel(){
-        string name=ModelLabel();
-        if(name==null)return null;
-        string key=name.ToLowerInvariant();
-        if(key=="gemini-4-neon")return "Neon 4";
-        if(key.StartsWith("claude-",StringComparison.Ordinal)){
-            var parts=key.Substring(7).Split('-').ToList();
-            int family=parts.FindIndex(p=>p=="opus" || p=="sonnet" || p=="haiku");
-            if(family>=0){
-                string series=CultureInfo.InvariantCulture.TextInfo.ToTitleCase(parts[family]);
-                parts.RemoveAt(family);
-                return (series+" "+String.Join(".",parts)).TrimEnd();
-            }
-        }
-        if(key.StartsWith("gpt-",StringComparison.Ordinal))return "GPT-"+name.Substring(4);
-        if(key.StartsWith("gemini-",StringComparison.Ordinal))return "Gemini "+name.Substring(7);
-        if(key.StartsWith("deepseek-",StringComparison.Ordinal))return "DeepSeek "+name.Substring(9);
         return name;
     }
     internal long? Since(long now){
@@ -216,11 +193,20 @@ partial class Capsule : FrameworkElement {
     internal readonly HashSet<string> collapsedBots=new HashSet<string>(StringComparer.Ordinal);
     internal readonly HashSet<string> collapsedHistoryBots=new HashSet<string>(StringComparer.Ordinal);
     internal bool doneExpanded;
+    readonly HashSet<string> collapsedHosts=new HashSet<string>(StringComparer.Ordinal);
+    readonly HashSet<string> collapsedHistoryHosts=new HashSet<string>(StringComparer.Ordinal);
+    internal void ToggleHost(string id,bool history){
+        var set=history?collapsedHistoryHosts:collapsedHosts;
+        if(!set.Add(id))set.Remove(id);
+        ReconcileSelection();
+    }
+    bool Folded(SessionGroup g){return g.Remote?collapsedHosts.Contains(g.HostId):collapsedBots.Contains(g.Bot.id);}
+    bool Folded(HistoryEntry e){return e.HostId!=null?collapsedHistoryHosts.Contains(e.HostId):collapsedHistoryBots.Contains(e.BotId);}
     string selectedKey;
     internal string RowIdentity(int index){
         if(!expanded || approvalOpen || index<0 || index>=VisibleRowCount)return null;
         SessionRecord session;
-        if(HistoryOnly && HasHistoryBotGroups)session=HistoryFlatRows(HistoryOnlyEntries())[index];
+        if(HistoryOnly && HasHistoryGroups)session=HistoryFlatRows(HistoryOnlyEntries())[index];
         else if(HasStructuredGroups && !IsSingleExpanded){
             EnsureStructuredLayout();
             if(index>=structuredRows.Count)return null;
@@ -287,7 +273,7 @@ partial class Capsule : FrameworkElement {
         get{
             if(HistoryOnly){
                 var entries=HistoryOnlyEntries();
-                return entries.Any(e=>e.IsBotGroup)?HistoryFlatRows(entries).Count:(doneExpanded?TotalRows:Math.Min(RecentLimit,TotalRows));
+                return entries.Any(e=>e.IsGroup)?HistoryFlatRows(entries).Count:(doneExpanded?TotalRows:Math.Min(RecentLimit,TotalRows));
             }
             if(HasStructuredGroups && !IsSingleExpanded){
                 EnsureStructuredLayout();
@@ -310,13 +296,13 @@ partial class Capsule : FrameworkElement {
     static double ChildHeight(bool compact,bool waiting){return compact?RowOneLine:waiting?54:46;}
     static double SoloHeight(bool compact){return compact?RowOneLine:50;}
 
-    internal bool HasActiveBotGroup(BotGroup g){
-        if(g==null || g.Bot==null)return false;
+    internal bool HasActiveGroup(SessionGroup g){
+        if(g==null || (!g.Remote && g.Bot==null))return false;
         if(g.Main!=null && g.Main.Active)return true;
         return g.Children.Any(c=>c.Active);
     }
     internal bool HasStructuredGroups {
-        get{return !ended && !demo && groups!=null && groups.Bots!=null && groups.Bots.Any(HasActiveBotGroup);}
+        get{return !ended && !demo && groups!=null && groups.Trees.Any(HasActiveGroup);}
     }
     internal RecentDoneRecord[] DoneItems {
         get{return recentDone!=null && recentDone.Length>0?recentDone:new RecentDoneRecord[0];}
@@ -325,8 +311,8 @@ partial class Capsule : FrameworkElement {
         get{
             if(!HasStructuredGroups)return TotalRows;
             int n=0;
-            foreach(var g in groups.Bots){
-                if(!HasActiveBotGroup(g))continue;
+            foreach(var g in groups.Trees){
+                if(!HasActiveGroup(g))continue;
                 int ch=g.Children.Count(c=>c.Active);
                 n+=ch+(g.MainTarget!=null || (g.Main!=null && g.Main.Active)?1:0);
             }
@@ -337,7 +323,7 @@ partial class Capsule : FrameworkElement {
     public bool IsSingleExpanded {
         get{
             if(!expanded || approvalOpen || demo || HistoryOnly || approvalCount>0)return false;
-            if(HasStructuredGroups)return ActiveGroupSessionCount==1 && !groups.Bots.Any(g=>g.Children.Any(c=>c.Active)) && DoneItems.Length==0 && waiting==0;
+            if(HasStructuredGroups)return ActiveGroupSessionCount==1 && !groups.Trees.Any(g=>g.Children.Any(c=>c.Active)) && DoneItems.Length==0 && waiting==0;
             return TotalRows==1 && DoneItems.Length==0;
         }
     }
@@ -422,7 +408,8 @@ partial class Capsule : FrameworkElement {
     }
 
     internal sealed class HistoryEntry {
-        internal bool IsBotGroup;
+        internal bool IsGroup;
+        internal string HostId;
         internal string BotId;
         internal BotInfo Bot;
         internal string BotName;
@@ -442,9 +429,9 @@ partial class Capsule : FrameworkElement {
     List<HistoryEntry> BuildHistoryEntries(IEnumerable<SessionRecord> rows){
         var list=new List<HistoryEntry>();
         if(rows==null)return list;
-        var knownBots=new Dictionary<string,BotGroup>(StringComparer.Ordinal);
+        var knownBots=new Dictionary<string,SessionGroup>(StringComparer.Ordinal);
         var botIndices=new Dictionary<string,int>(StringComparer.Ordinal);
-        var byMainSession=new Dictionary<string,BotGroup>(StringComparer.Ordinal);
+        var byMainSession=new Dictionary<string,SessionGroup>(StringComparer.Ordinal);
         var ambiguousMain=new HashSet<string>(StringComparer.Ordinal);
         if(groups!=null && groups.Bots!=null){
             for(int i=0;i<groups.Bots.Length;i++){
@@ -459,11 +446,22 @@ partial class Capsule : FrameworkElement {
             }
         }
         int nextFallbackIdx=knownBots.Count;
+        var hosts=new Dictionary<string,HistoryEntry>(StringComparer.Ordinal);
         var grouped=new Dictionary<string,HistoryEntry>(StringComparer.Ordinal);
         foreach(var row in rows){
             if(row==null || !row.Ended || row.Completion==null)continue;
             var rec=row.Completion;
-            BotGroup bg=null;
+            if(!row.TargetLocal && rec.snapshotEnd && !String.IsNullOrEmpty(row.TargetHost)){
+                HistoryEntry host;
+                if(!hosts.TryGetValue(row.TargetHost,out host)){
+                    host=new HistoryEntry{IsGroup=true,HostId=row.TargetHost};
+                    hosts.Add(row.TargetHost,host);
+                    list.Add(host);
+                }
+                host.Children.Add(row);
+                continue;
+            }
+            SessionGroup bg=null;
             string botId=null;
             if(row.TargetLocal && !String.IsNullOrEmpty(rec.botId)){
                 if(knownBots.TryGetValue(rec.botId,out bg))botId=bg.Bot.id;
@@ -483,7 +481,7 @@ partial class Capsule : FrameworkElement {
                 int idx;
                 if(!botIndices.TryGetValue(botId,out idx))idx=nextFallbackIdx++;
                 entry=new HistoryEntry{
-                    IsBotGroup=true,
+                    IsGroup=true,
                     BotId=botId,
                     Bot=bg!=null?bg.Bot:null,
                     BotName=rec.botName,
@@ -513,15 +511,15 @@ partial class Capsule : FrameworkElement {
     List<HistoryEntry> HistoryOnlyEntries(){
         return HistoryOnly?BuildHistoryEntries(HistorySliceRows()):new List<HistoryEntry>();
     }
-    bool HasHistoryBotGroups {
-        get{return HistoryOnly && HistoryOnlyEntries().Any(e=>e.IsBotGroup);}
+    bool HasHistoryGroups {
+        get{return HistoryOnly && HistoryOnlyEntries().Any(e=>e.IsGroup);}
     }
     List<SessionRecord> HistoryFlatRows(List<HistoryEntry> entries){
         var rows=new List<SessionRecord>();
         foreach(var e in entries){
-            if(!e.IsBotGroup){rows.Add(e.Solo);continue;}
+            if(!e.IsGroup){rows.Add(e.Solo);continue;}
             if(e.MainTarget!=null)rows.Add(e.MainTarget);
-            if(!collapsedHistoryBots.Contains(e.BotId))
+            if(!Folded(e))
                 foreach(var c in e.Children)rows.Add(c);
         }
         return rows;
@@ -530,13 +528,13 @@ partial class Capsule : FrameworkElement {
         double h=0;
         for(int i=0;i<entries.Count;i++){
             var e=entries[i];
-            if(i>0 && (e.IsBotGroup || entries[i-1].IsBotGroup))h+=4;
-            if(!e.IsBotGroup){
+            if(i>0 && (e.IsGroup || entries[i-1].IsGroup))h+=4;
+            if(!e.IsGroup){
                 h+=rowH;
                 continue;
             }
             h+=rowH;
-            if(e.Children.Count>0 && !collapsedHistoryBots.Contains(e.BotId)){
+            if(e.Children.Count>0 && !Folded(e)){
                 h+=2;
                 for(int ci=0;ci<e.Children.Count;ci++){
                     h+=childH;
@@ -553,7 +551,7 @@ partial class Capsule : FrameworkElement {
         internal string Kind; // "bot_header", "bot_child", "solo", "done_toggle", "more"
         internal Rect Bounds;
         internal Rect ActionRect;
-        internal string BotId;
+        internal string BotId,HostId;
         internal SessionRecord Session;
         internal int FlatIndex=-1;
         internal bool Waiting;
@@ -588,15 +586,15 @@ partial class Capsule : FrameworkElement {
         double y=Header+4;
         if(!String.IsNullOrEmpty(inlineWhisperText))y+=30;
         int botRendered=0;
-        if(groups.Bots!=null){
-            for(int bi=0;bi<groups.Bots.Length;bi++){
-                var g=groups.Bots[bi];
-                if(!HasActiveBotGroup(g))continue;
+        if(groups.Trees!=null){
+            for(int bi=0;bi<groups.Trees.Length;bi++){
+                var g=groups.Trees[bi];
+                if(!HasActiveGroup(g))continue;
                 if(botRendered>0)y+=6;
                 botRendered++;
-                bool folded=collapsedBots.Contains(g.Bot.id);
+                bool folded=Folded(g);
                 int totalKids=g.Children.Count(c=>c.Active);
-                var kids=OrderedBotChildren(g,folded);
+                var kids=OrderedChildren(g,folded);
                 bool mainWaiting=g.Main!=null && g.Main.Active && g.Main.IsWaiting;
                 double hMidY=y+22;
                 var arrow=totalKids>0?(mainWaiting && !demo?new Rect(RightX-20,y,28,44):new Rect(RightX-26,y,34,44)):Rect.Empty;
@@ -608,14 +606,15 @@ partial class Capsule : FrameworkElement {
                 }
                 double mainRight=!mainActRect.IsEmpty?mainActRect.Left-4:(totalKids>0?arrow.Left:RightX+8);
                 var mainText=new Rect(TextX-4,y,Math.Max(0,mainRight-(TextX-4)),44);
-                if(totalKids>0)structuredItems.Add(new LayoutItem{Kind="bot_header",Bounds=arrow,BotId=g.Bot.id});
+                if(g.Remote)structuredItems.Add(new LayoutItem{Kind="rhost",Bounds=new Rect(Pad-8,y,CardWidth-(Pad-8)*2,44),HostId=g.HostId});
+                else if(totalKids>0)structuredItems.Add(new LayoutItem{Kind="bot_header",Bounds=arrow,BotId=g.Id});
                 var mainSession=mainWaiting?g.Main:g.MainTarget;
                 if(mainSession!=null || !mainActRect.IsEmpty){
                     structuredItems.Add(new LayoutItem{
                         Kind="bot_main",
                         Bounds=g.MainTarget!=null || mainWaiting?mainText:Rect.Empty,
                         ActionRect=mainActRect,
-                        BotId=g.Bot.id,
+                        BotId=g.Id,
                         Session=mainSession??g.MainTarget,
                         Waiting=mainWaiting
                     });
@@ -627,7 +626,7 @@ partial class Capsule : FrameworkElement {
                     for(int ci=0;ci<kids.Count;ci++){
                         var child=kids[ci];
                         bool isWait=child.IsWaiting;
-                        double ch=ChildHeight(compact,isWait);
+                        double ch=ChildHeight(compact && !g.Remote,isWait);
                         var cRect=new Rect(childCardLeft,y,RightX+8-childCardLeft,ch);
                         double cMidY=y+ch/2.0;
                         Rect actRect=Rect.Empty;
@@ -674,18 +673,18 @@ partial class Capsule : FrameworkElement {
         double y=Header+4;
         if(!String.IsNullOrEmpty(inlineWhisperText))y+=30;
         int botCount=0;
-        if(groups!=null && groups.Bots!=null){
-            foreach(var g in groups.Bots){
-                if(!HasActiveBotGroup(g))continue;
+        if(groups!=null && groups.Trees!=null){
+            foreach(var g in groups.Trees){
+                if(!HasActiveGroup(g))continue;
                 if(botCount>0)y+=6;
                 botCount++;
                 y+=44; // bot header
-                bool folded=collapsedBots.Contains(g.Bot.id);
-                var kids=OrderedBotChildren(g,folded);
+                bool folded=Folded(g);
+                var kids=OrderedChildren(g,folded);
                 if(kids.Count>0){
                     y+=2;
                     for(int i=0;i<kids.Count;i++){
-                        y+=ChildHeight(compact,kids[i].IsWaiting);
+                        y+=ChildHeight(compact && !g.Remote,kids[i].IsWaiting);
                         if(i<kids.Count-1)y+=ChildGap;
                     }
                     y+=6;
@@ -703,7 +702,7 @@ partial class Capsule : FrameworkElement {
         y+=HistoryTailHeight;
         return y+BottomPad;
     }
-    List<SessionRecord> OrderedBotChildren(BotGroup g,bool folded){
+    List<SessionRecord> OrderedChildren(SessionGroup g,bool folded){
         var list=new List<SessionRecord>();
         foreach(var c in g.Children){
             if(!c.Active)continue;
@@ -748,7 +747,7 @@ partial class Capsule : FrameworkElement {
             if(list)full+=FooterHeight;
             double height=list?Math.Min(full,Math.Min(MaxExpandedHeight,listHeightLimit)):full;
             // At the bottom of a long history, align the first visible row with the header.
-            if(list && HistoryOnly && !HasHistoryBotGroups && full>height && height>Header+FooterHeight+BottomPad+HistoryTailHeight+ListRowHeight)
+            if(list && HistoryOnly && !HasHistoryGroups && full>height && height>Header+FooterHeight+BottomPad+HistoryTailHeight+ListRowHeight)
                 height-=(height-Header-FooterHeight-BottomPad-HistoryTailHeight)%ListRowHeight;
             ContentHeight=list?Math.Max(0,full-Header-BottomPad-FooterHeight):0;
             ViewportHeight=list?Math.Max(0,height-Header-BottomPad-FooterHeight):0;
@@ -887,7 +886,7 @@ partial class Capsule : FrameworkElement {
                     if(item.Kind=="history"){scope="history";return item.Session;}
                 }
             }
-            if(HistoryOnly && HasHistoryBotGroups)return null;
+            if(HistoryOnly && HasHistoryGroups)return null;
         }
         int index=HitRowIndex(pt);
         if(index<0)return null;
@@ -898,17 +897,19 @@ partial class Capsule : FrameworkElement {
         }
         return Row(index);
     }
-    public string HitBotHeader(Point pt){
+    public string HitBotHeader(Point pt,bool zone=false){
         if(!InViewport(pt) || !HasStructuredGroups || IsSingleExpanded)return null;
         EnsureStructuredLayout();
         pt=ContentPoint(pt);
         for(int i=0;i<structuredItems.Count;i++){
             var it=structuredItems[i];
-            if(it.Kind=="bot_header" && it.Bounds.Contains(pt))return it.BotId;
+            if(!it.Bounds.Contains(pt))continue;
+            if(it.Kind=="rhost")return zone?"rhost:"+it.HostId:null;
+            if(it.Kind=="bot_header")return zone?"bot:"+it.BotId:it.BotId;
         }
         return null;
     }
-    public string HitHistoryBotHeader(Point pt){
+    public string HitHistoryBotHeader(Point pt,bool zone=false){
         if(!InViewport(pt) || IsSingleExpanded || demo)return null;
         if(HistoryOnly){
             if(renderedHistoryJob!=job || renderedHistoryOthers!=others || renderedGroups!=groups)return null;
@@ -918,7 +919,9 @@ partial class Capsule : FrameworkElement {
         pt=ContentPoint(pt);
         for(int i=0;i<lastItems.Count;i++){
             var it=lastItems[i];
-            if(it.Kind=="hist_bot_header" && it.Bounds.Contains(pt))return it.BotId;
+            if(!it.Bounds.Contains(pt))continue;
+            if(it.Kind=="hrhost")return zone?"hrhost:"+it.HostId:null;
+            if(it.Kind=="hist_bot_header")return zone?"hbot:"+it.BotId:it.BotId;
         }
         return null;
     }
@@ -938,7 +941,7 @@ partial class Capsule : FrameworkElement {
             }
             return Rect.Empty;
         }
-        if(HistoryOnly && HasHistoryBotGroups){
+        if(HistoryOnly && HasHistoryGroups){
             for(int i=0;i<lastItems.Count;i++){
                 if(lastItems[i].FlatIndex==index)return lastItems[i].Bounds;
             }
@@ -1040,7 +1043,7 @@ partial class Capsule : FrameworkElement {
             }
             return -1;
         }
-        if(HistoryOnly && HasHistoryBotGroups && !IsSingleExpanded){
+        if(HistoryOnly && HasHistoryGroups && !IsSingleExpanded){
             pt=ContentPoint(pt);
             for(int i=0;i<lastItems.Count;i++){
                 var it=lastItems[i];
@@ -1088,6 +1091,48 @@ partial class Capsule : FrameworkElement {
     }
 
     // V27 vector primitives
+    static void DrawHostBadge(DrawingContext dc,double cx,double cy){
+        dc.DrawRoundedRectangle(Ink("2038BDF8"),new Pen(Ink("5938BDF8"),1),new Rect(cx-12,cy-8,24,16),4.5,4.5);
+        var pen=new Pen(Ink("38BDF8"),1.3){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
+        dc.DrawRoundedRectangle(null,pen,new Rect(cx-6,cy-5,12,7.5),1.5,1.5);
+        dc.DrawLine(pen,new Point(cx,cy+2.5),new Point(cx,cy+5));
+        dc.DrawLine(pen,new Point(cx-3,cy+5),new Point(cx+3,cy+5));
+    }
+    internal string HostTitle(SessionRecord row){
+        return TitlesVisible && options.ShowSource && row.deviceLabel!=null?RemotePrefix+row.deviceLabel:"远程主机";
+    }
+    internal string[] HostChildTitles(List<SessionRecord> children){
+        var names=children.Select(c=>(TitlesVisible?SessionTitles.Clean(c.projectName):null)??c.Agent).ToArray();
+        var totals=names.GroupBy(n=>n,StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.OrdinalIgnoreCase);
+        var counts=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+        var used=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for(int i=0;i<names.Length;i++){
+            string name=names[i];
+            int number;
+            counts.TryGetValue(name,out number);
+            if(!TitlesVisible || totals[name]>1 || used.Contains(name)){
+                if(!TitlesVisible)number=i;
+                do{names[i]=name+" #"+(++number);}while(used.Contains(names[i]) || totals.ContainsKey(names[i]));
+            }
+            counts[name]=number;
+            used.Add(names[i]);
+        }
+        return names;
+    }
+    void DrawHostChildTitle(DrawingContext dc,string title,double x,double cy,double size,double width){
+        // Keep the distinguishing number visible even when the project is ellipsized.
+        int mark=title.LastIndexOf(" #",StringComparison.Ordinal);
+        if(mark>0 && Format(title,size,"EEF1F6",true).Width>width){
+            var suffix=Format(title.Substring(mark),size,"EEF1F6",true);
+            if(suffix.Width<width/2){
+                dc.DrawText(suffix,new Point(x+width-suffix.Width,cy-suffix.Height/2));
+                title=title.Substring(0,mark);
+                width-=suffix.Width+2;
+            }
+        }
+        Text(dc,title,x,cy,size,"EEF1F6",Math.Max(1,width),true);
+    }
     void DrawBotBadge(DrawingContext dc,double cx,double cy){
         double bw=24,bh=16;
         var rect=new Rect(cx-bw/2.0,cy-bh/2.0,bw,bh);
@@ -1858,12 +1903,12 @@ partial class Capsule : FrameworkElement {
             focusText=String.IsNullOrEmpty(doneTitle)?Identity(job):doneTitle;
         }else{
             // Determine whether focus is a Bot group or an independent session
-            BotGroup focusBot=null;
+            SessionGroup focusBot=null;
             int focusBotIdx=-1;
             if(HasStructuredGroups){
                 for(int i=0;i<groups.Bots.Length;i++){
                     var g=groups.Bots[i];
-                    if(!HasActiveBotGroup(g))continue;
+                    if(!HasActiveGroup(g))continue;
                     if(focusBot==null || g.Children.Any(c=>c.IsWaiting) || (g.Main!=null && g.Main.IsWaiting)){
                         focusBot=g;focusBotIdx=i;
                         if(g.Children.Any(c=>c.IsWaiting) || (g.Main!=null && g.Main.IsWaiting))break;
@@ -1926,9 +1971,9 @@ partial class Capsule : FrameworkElement {
         if(entry.TargetLocal)return entry.Ended?null:"本机";
         return TitlesVisible && entry.deviceLabel!=null?RemotePrefix+entry.deviceLabel:"远程";
     }
-    internal string RowDetails(SessionRecord entry,double available,double size){
-        string source=SourceLabel(entry);
-        string model=options.ShowModel && TitlesVisible?entry.CompactModel():null;
+    internal string RowDetails(SessionRecord entry,double available,double size,bool hostChild=false){
+        string source=hostChild?null:SourceLabel(entry);
+        string model=options.ShowModel && TitlesVisible?entry.ModelLabel():null;
         string duration=options.ShowDuration?entry.CompactDuration(now):null;
         while(available>0){
             string text=String.Join(" · ",new[]{source,model,duration}.Where(p=>!String.IsNullOrEmpty(p)));
@@ -1959,16 +2004,16 @@ partial class Capsule : FrameworkElement {
         }
         return null;
     }
-    double DrawDetails(DrawingContext dc,SessionRecord entry,double right,double cy,double available,double size){
-        string details=RowDetails(entry,available-10,size);
+    double DrawDetails(DrawingContext dc,SessionRecord entry,double right,double cy,double available,double size,bool hostChild=false){
+        string details=RowDetails(entry,available-10,size,hostChild);
         if(details==null)return right;
         var ft=Format(details,size,"909BAD",false);
         dc.DrawText(ft,new Point(right-ft.Width,cy-ft.Height/2));
         return right-Math.Ceiling(ft.Width)-10;
     }
-    void DrawSecondLine(DrawingContext dc,SessionRecord entry,double x,double right,double cy,bool single=false){
-        string status=entry.IsWaiting?entry.StateLabel:Subtitle(entry)??entry.StateLabel;
-        double limit=DrawDetails(dc,entry,right,cy,right-x-72,11);
+    void DrawSecondLine(DrawingContext dc,SessionRecord entry,double x,double right,double cy,bool single=false,bool hostChild=false){
+        string status=hostChild || entry.IsWaiting?entry.StateLabel:Subtitle(entry)??entry.StateLabel;
+        double limit=DrawDetails(dc,entry,right,cy,right-x-72,11,hostChild);
         Text(dc,status,x,cy,SubSize+(single?0.5:0),entry.IsWaiting?"EBB474":single?"D7DEE9":"9EA8B8",limit-x,false);
     }
 
@@ -2238,8 +2283,8 @@ partial class Capsule : FrameworkElement {
         double viewBottom=viewTop+ViewportHeight;
         for(int i=0;i<entries.Count;i++){
             var e=entries[i];
-            if(i>0 && (e.IsBotGroup || entries[i-1].IsBotGroup))y+=4;
-            if(!e.IsBotGroup){
+            if(i>0 && (e.IsGroup || entries[i-1].IsGroup))y+=4;
+            if(!e.IsGroup){
                 var row=e.Solo;
                 var rect=new Rect(Pad-8,y,CardWidth-(Pad-8)*2,rowH-2);
                 int rowFlat=selectable?flatIdx:-1;
@@ -2252,12 +2297,14 @@ partial class Capsule : FrameworkElement {
                 continue;
             }
             bool hasKids=e.Children.Count>0;
-            bool folded=collapsedHistoryBots.Contains(e.BotId);
+            bool folded=Folded(e);
+            bool remote=e.HostId!=null;
             var headerRect=new Rect(Pad-8,y,CardWidth-(Pad-8)*2,rowH-2);
             var arrow=hasKids?new Rect(RightX-24,y,32,rowH):Rect.Empty;
             var mainRect=hasKids?new Rect(Pad-8,y,arrow.Left-(Pad-8),rowH-2):headerRect;
             int mainFlat=selectable && e.MainTarget!=null?flatIdx:-1;
-            if(hasKids)lastItems.Add(new LayoutItem{Kind="hist_bot_header",Bounds=arrow,BotId=e.BotId});
+            if(remote)lastItems.Add(new LayoutItem{Kind="hrhost",Bounds=headerRect,HostId=e.HostId});
+            else if(hasKids)lastItems.Add(new LayoutItem{Kind="hist_bot_header",Bounds=arrow,BotId=e.BotId});
             if(e.MainTarget!=null){
                 lastItems.Add(new LayoutItem{Kind="hist_bot_main",Bounds=mainRect,BotId=e.BotId,Session=e.MainTarget,FlatIndex=mainFlat});
                 if(selectable)flatIdx++;
@@ -2266,13 +2313,13 @@ partial class Capsule : FrameworkElement {
             double badgeBottom=hMidY+10;
             if(y+rowH>viewTop && y<viewBottom){
                 bool selected=selectable && mainFlat>=0 && selectedIndex==mainFlat;
-                bool hot=(hasKids && ListHover(arrow)) || (e.MainTarget!=null && ListHover(mainRect));
+                bool hot=(remote && ListHover(headerRect)) || (hasKids && ListHover(arrow)) || (e.MainTarget!=null && ListHover(mainRect));
                 if(selected)dc.DrawRoundedRectangle(Ink("245B9AFF"),null,headerRect,9,9);
                 else if(hot)dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,headerRect,9,9);
-                DrawBotBadge(dc,SlotCx,hMidY);
+                if(remote)DrawHostBadge(dc,SlotCx,hMidY);else DrawBotBadge(dc,SlotCx,hMidY);
                 double rx=RightX;
                 if(hasKids){
-                    DrawChevron(dc,rx,hMidY,!folded,"B7B2E8",8.0,4.3);
+                    DrawChevron(dc,rx,hMidY,!folded,remote?"38BDF8":"B7B2E8",8.0,4.3);
                     rx-=18;
                 }
                 if(e.Main!=null && e.Main.Completion!=null){
@@ -2285,12 +2332,12 @@ partial class Capsule : FrameworkElement {
                     dc.DrawText(mStatus,new Point(sx,hMidY-mStatus.Height/2.0));
                     rx=sx-8;
                 }else if(hasKids){
-                    var cFt=Format(String.Format("{0} 项任务",e.Children.Count),11,"8994A5",false);
+                    var cFt=Format(remote?e.Children.Count+" 条 · "+EndTime(e.Children[0].Completion):String.Format("{0} 项任务",e.Children.Count),11,"8994A5",false);
                     double cx=rx-cFt.Width;
                     dc.DrawText(cFt,new Point(cx,hMidY-cFt.Height/2.0));
                     rx=cx-8;
                 }
-                string bName=HistoryBotDisplayName(e);
+                string bName=remote?HostTitle(e.Children[0]):HistoryBotDisplayName(e);
                 if(hasKids && folded && e.Main!=null){
                     var foldFt=Format(String.Format("· {0} 项",e.Children.Count),11,"8994A5",false);
                     var nameFt=Format(bName,TitleSize-0.5,"EEF1F6",true);
@@ -2310,6 +2357,7 @@ partial class Capsule : FrameworkElement {
                 double childIconCx=childCardLeft+ChildIconOffset;
                 double childTextX=childCardLeft+ChildTextOffset;
                 double lastChildMidY=y;
+                var names=remote?HostChildTitles(e.Children):null;
                 for(int ci=0;ci<e.Children.Count;ci++){
                     var child=e.Children[ci];
                     var crec=child.Completion;
@@ -2332,14 +2380,19 @@ partial class Capsule : FrameworkElement {
                         double sx=tx-(cTime.Width>0?10:0)-cStatus.Width;
                         dc.DrawText(cTime,new Point(tx,cMidY-cTime.Height/2.0));
                         dc.DrawText(cStatus,new Point(sx,cMidY-cStatus.Height/2.0));
-                        Text(dc,cTitle,childTextX,cMidY,TitleSize-0.8,"EEF1F6",Math.Max(20,sx-childTextX-8),true);
+                        if(remote){
+                            double width=sx-childTextX-8;
+                            double titleWidth=Format(names[ci],TitleSize-0.8,"EEF1F6",true).Width;
+                            double limit=DrawDetails(dc,child,sx-8,cMidY,width-titleWidth,10.5,true);
+                            DrawHostChildTitle(dc,names[ci],childTextX,cMidY,TitleSize-0.8,limit-childTextX);
+                        }else Text(dc,cTitle,childTextX,cMidY,TitleSize-0.8,"EEF1F6",Math.Max(20,sx-childTextX-8),true);
                     }
                     if(selectable)flatIdx++;
                     fallbackIdx++;
                     y+=childH+(ci<e.Children.Count-1?ChildGap:0);
                 }
                 if(lastChildMidY>badgeBottom && lastChildMidY>viewTop && badgeBottom<viewBottom){
-                    dc.DrawLine(new Pen(Ink("47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
+                    dc.DrawLine(new Pen(Ink(remote?"4738BDF8":"47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
                         new Point(SlotCx,badgeBottom),new Point(SlotCx,lastChildMidY));
                 }
                 y+=4;
@@ -2396,17 +2449,17 @@ partial class Capsule : FrameworkElement {
 
         int botRendered=0;
         renderedGroups=groups;
-        if(groups!=null && groups.Bots!=null){
-            for(int bi=0;bi<groups.Bots.Length;bi++){
-                var g=groups.Bots[bi];
-                if(!HasActiveBotGroup(g))continue;
+        if(groups!=null && groups.Trees!=null){
+            for(int bi=0;bi<groups.Trees.Length;bi++){
+                var g=groups.Trees[bi];
+                if(!HasActiveGroup(g))continue;
                 if(botRendered>0)y+=6;
                 botRendered++;
-                bool folded=collapsedBots.Contains(g.Bot.id);
+                bool folded=Folded(g);
                 int totalKids=g.Children.Count(c=>c.Active);
                 int waitKids=g.Children.Count(c=>c.Active && c.IsWaiting);
                 int cardKids=g.Children.Count(c=>c.Active && c.HasUniqueApproval);
-                var kids=OrderedBotChildren(g,folded);
+                var kids=OrderedChildren(g,folded);
                 bool mainWaiting=g.Main!=null && g.Main.Active && g.Main.IsWaiting;
 
                 // Bot group header row (height 44)
@@ -2421,7 +2474,7 @@ partial class Capsule : FrameworkElement {
                 }
                 double mainRight=!mainActRect.IsEmpty?mainActRect.Left-4:(totalKids>0?arrow.Left:RightX+8);
                 var mainText=new Rect(TextX-4,y,Math.Max(0,mainRight-(TextX-4)),44);
-                bool hotHeader=(totalKids>0 && ListHover(arrow)) ||
+                bool hotHeader=(g.Remote && ListHover(headerRect)) || (totalKids>0 && ListHover(arrow)) ||
                     ((g.MainTarget!=null || mainWaiting) && ListHover(mainText)) ||
                     (!mainActRect.IsEmpty && ListHover(mainActRect));
                 if(mainWaiting){
@@ -2430,19 +2483,24 @@ partial class Capsule : FrameworkElement {
                     dc.DrawRoundedRectangle(Ink("0EFFFFFF"),null,headerRect,10,10);
                 }
 
-                DrawBotBadge(dc,SlotCx,hMidY);
+                if(g.Remote)DrawHostBadge(dc,SlotCx,hMidY);else DrawBotBadge(dc,SlotCx,hMidY);
                 // Pure fold chevron ^/v on right (#B7B2E8, NO text!), strictly aligned to RightX
-                if(totalKids>0)DrawChevron(dc,RightX,hMidY,!folded,"B7B2E8",8.5,4.6);
+                if(totalKids>0)DrawChevron(dc,RightX,hMidY,!folded,g.Remote?"38BDF8":"B7B2E8",8.5,4.6);
                 if(!mainActRect.IsEmpty){
                     double btnRight=totalKids>0?arrow.Left-4:RightX;
                     DrawAmberPillButton(dc,WaitButtonLabel(g.Main),btnRight,hMidY,ListHover(mainActRect));
                 }
 
                 double textLimit=!mainActRect.IsEmpty?mainActRect.Left-10:(totalKids>0?RightX-28:RightX);
-                string bName=BotDisplayName(g.Bot,bi);
+                string bName=g.Remote?HostTitle(g.Children[0]):BotDisplayName(g.Bot,bi);
                 Text(dc,bName,TextX,hTopY,TitleSize,"EEF1F6",Math.Max(20,textLimit-TextX),true);
                 double statusRight=textLimit;
-                if(mainWaiting){
+                if(g.Remote){
+                    int running=totalKids-waitKids;
+                    string summary=running>0?running+" 项运行":"";
+                    if(waitKids>0)summary+=(running>0?" · ":"")+waitKids+" 项待处理";
+                    Text(dc,summary,TextX,hSubY,SubSize,waitKids>0?"EBB474":"9EA8B8",textLimit-TextX,false);
+                }else if(mainWaiting){
                     if(totalKids==0){
                         statusRight=TextX+Format(g.Main.StateLabel,SubSize,"EBB474",false).Width;
                         Text(dc,g.Main.StateLabel,TextX,hSubY,SubSize,"EBB474",Math.Max(20,textLimit-TextX),false);
@@ -2495,10 +2553,11 @@ partial class Capsule : FrameworkElement {
                     double childIconCx=childCardLeft+ChildIconOffset;
                     double childTextX=childCardLeft+ChildTextOffset;
                     double lastChildMidY=y;
+                    var names=g.Remote?HostChildTitles(g.Children):null;
                     for(int ci=0;ci<kids.Count;ci++){
                         var child=kids[ci];
                         bool isWait=child.IsWaiting;
-                        double ch=ChildHeight(compact,isWait);
+                        double ch=ChildHeight(compact && !g.Remote,isWait);
                         // Card spans childCardLeft .. RightX+8 so inner button/text right edge hits EXACTLY RightX!
                         var cRect=new Rect(childCardLeft,y,RightX+8-childCardLeft,ch);
                         bool hotChild=ListHover(cRect);
@@ -2519,7 +2578,7 @@ partial class Capsule : FrameworkElement {
                             bool hotBtn=ListHover(new Rect(RightX-bw,cMidY-13,bw,26));
                             var actRect=DrawAmberPillButton(dc,WaitButtonLabel(child),RightX,cMidY,hotBtn);
                             textRight=actRect.Left-10;
-                        }else if(!compact){
+                        }else if(g.Remote || !compact){
                             textRight=RightX;
                         }else{
                             var runFt=Format("运行中",SubSize,"78D8C6",true);
@@ -2529,15 +2588,20 @@ partial class Capsule : FrameworkElement {
                             textRight=rx-18;
                         }
 
-                        string cTitle=CleanTitleOrAgent(child);
-                        if(compact)DrawCompactRowText(dc,child,cTitle,childTextX,textRight,cMidY);
-                        else Text(dc,cTitle,childTextX,y+ch*0.33,TitleSize-0.3,"EEF1F6",Math.Max(20,textRight-childTextX),true);
-                        if(!compact)DrawSecondLine(dc,child,childTextX,textRight,y+ch*0.69);
+                        if(g.Remote){
+                            DrawHostChildTitle(dc,names[ci],childTextX,y+ch*0.33,TitleSize-0.3,textRight-childTextX);
+                            DrawSecondLine(dc,child,childTextX,textRight,y+ch*0.69,hostChild:true);
+                        }else{
+                            string cTitle=CleanTitleOrAgent(child);
+                            if(compact)DrawCompactRowText(dc,child,cTitle,childTextX,textRight,cMidY);
+                            else Text(dc,cTitle,childTextX,y+ch*0.33,TitleSize-0.3,"EEF1F6",Math.Max(20,textRight-childTextX),true);
+                            if(!compact)DrawSecondLine(dc,child,childTextX,textRight,y+ch*0.69);
+                        }
 
                         y+=ch+(ci<kids.Count-1?ChildGap:0);
                     }
                     // Left淡紫引导竖线 (1.5px #47B9B1FA) precisely aligned to BOT badge center SlotCx
-                    dc.DrawLine(new Pen(Ink("47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
+                    dc.DrawLine(new Pen(Ink(g.Remote?"4738BDF8":"47B9B1FA"),1.5){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},
                         new Point(SlotCx,badgeBottom),new Point(SlotCx,lastChildMidY));
                     y+=6;
                 }

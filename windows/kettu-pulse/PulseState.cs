@@ -95,6 +95,7 @@ sealed partial class SessionRecord {
 
 sealed class RecentDoneRecord {
     internal bool snapshotEnd;
+    internal string projectName,model;
     internal string deviceLabel;
     internal bool? hostIsSelf;
     public string hostId {get;set;}
@@ -109,7 +110,8 @@ sealed class RecentDoneRecord {
         return "已结束";
     }}
     internal SessionRecord AsSession(){
-        return new SessionRecord{id=id,hostId=hostId,hostIsSelf=hostIsSelf,title=title,origin=origin,botId=botId,agent=agent,deviceLabel=deviceLabel,Completion=this};
+        return new SessionRecord{id=id,hostId=hostId,hostIsSelf=hostIsSelf,title=title,origin=origin,botId=botId,agent=agent,
+            deviceLabel=deviceLabel,projectName=projectName,model=model,Completion=this};
     }
     public string id {get;set;}
     public string sessionId {get;set;}
@@ -282,7 +284,10 @@ sealed class PulseSync {
     }
 }
 
-sealed class BotGroup {
+sealed class SessionGroup {
+    internal string HostId;
+    internal bool Remote {get{return HostId!=null;}}
+    internal string Id {get{return HostId??Bot.id;}}
     internal BotInfo Bot;
     internal SessionRecord Main;
     internal SessionRecord MainTarget;
@@ -295,16 +300,26 @@ sealed class BotGroup {
 }
 
 sealed class SessionGroups {
-    internal readonly BotGroup[] Bots;
+    internal readonly SessionGroup[] Bots;
+    internal readonly SessionGroup[] Trees;
     internal readonly List<SessionRecord> Independent=new List<SessionRecord>();
     internal SessionGroups(PulseSync frame){
-        Bots=frame.bots.Select(b=>new BotGroup{Bot=b}).ToArray();
+        Bots=frame.bots.Select(b=>new SessionGroup{Bot=b}).ToArray();
+        // Keep host groups out of Bot ownership, parent routing and approval lookup.
+        var remote=frame.sessions.Where(s=>!s.Local && !String.IsNullOrEmpty(s.hostId) && s.Active)
+            .GroupBy(s=>s.hostId).Select(rows=>{
+                var tree=new SessionGroup{HostId=rows.Key};
+                tree.Children.AddRange(rows.OrderByDescending(s=>s.IsWaiting));
+                return tree;
+            });
+        Trees=Bots.Concat(remote).ToArray();
         var byBot=Bots.ToDictionary(b=>b.Bot.id);
         var byMain=Bots.Where(b=>!String.IsNullOrEmpty(b.Bot.sessionId)).ToLookup(b=>b.Bot.sessionId);
         var byKey=frame.sessions.ToDictionary(s=>s.Key);
-        var owners=new Dictionary<SessionRecord,BotGroup>();
+        var owners=new Dictionary<SessionRecord,SessionGroup>();
         foreach(var s in frame.sessions){
-            BotGroup g;
+            if(!s.Local)continue;
+            SessionGroup g;
             if(!String.IsNullOrEmpty(s.botId) && byBot.TryGetValue(s.botId,out g)){
                 owners[s]=g;
                 continue;
@@ -316,7 +331,8 @@ sealed class SessionGroups {
         }
         // Resolve nested agents independently of input order, break parent cycles.
         foreach(var s in frame.sessions){
-            BotGroup group;
+            if(!s.Local && !String.IsNullOrEmpty(s.hostId))continue;
+            SessionGroup group;
             var path=new HashSet<SessionRecord>();
             var cursor=s;
             while(!owners.TryGetValue(cursor,out group) && path.Add(cursor) &&

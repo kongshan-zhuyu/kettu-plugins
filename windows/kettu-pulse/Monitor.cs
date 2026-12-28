@@ -565,10 +565,8 @@ partial class Pulse : Window {
         if(ui.HitOpenKettu(pt))return "open";
         if(ui.HitDoneToggle(pt))return "done_toggle";
         if(ui.HitMoreRow(pt))return "more";
-        string bot=ui.HitBotHeader(pt);
-        if(bot!=null)return "bot:"+bot;
-        string hbot=ui.HitHistoryBotHeader(pt);
-        if(hbot!=null)return "hbot:"+hbot;
+        string group=ui.HitBotHeader(pt,true)??ui.HitHistoryBotHeader(pt,true);
+        if(group!=null)return group;
         SessionRecord waitTarget;
         string waitScope;
         string wait=ui.WaitActionAt(pt,out waitTarget,out waitScope);
@@ -615,6 +613,7 @@ partial class Pulse : Window {
             return;
         }
         if(zone=="return_recent" || zone=="done_toggle" ||
+            zone.StartsWith("rhost:",StringComparison.Ordinal) || zone.StartsWith("hrhost:",StringComparison.Ordinal) ||
             zone.StartsWith("bot:",StringComparison.Ordinal) ||
             zone.StartsWith("hbot:",StringComparison.Ordinal)){
             if(zone=="return_recent"){
@@ -622,6 +621,8 @@ partial class Pulse : Window {
                 Cursor=System.Windows.Input.Cursors.Arrow;
             }
             else if(zone=="done_toggle")ui.doneExpanded=!ui.doneExpanded;
+            else if(zone.StartsWith("rhost:",StringComparison.Ordinal))ui.ToggleHost(zone.Substring(6),false);
+            else if(zone.StartsWith("hrhost:",StringComparison.Ordinal))ui.ToggleHost(zone.Substring(7),true);
             else if(zone.StartsWith("hbot:",StringComparison.Ordinal))ui.ToggleHistoryBotCollapse(zone.Substring(5));
             else ui.ToggleBotCollapse(zone.Substring(4));
             ui.InvalidateVisual();
@@ -635,16 +636,27 @@ partial class Pulse : Window {
         }
         if(target!=null)NavigateSession(target);
     }
-    internal bool HandleKey(System.Windows.Input.Key key){
+    bool HandleEscape(){
         if(approvalOpen){
-            if(key==System.Windows.Input.Key.Escape)ReleaseAllCapture();
+            ReleaseAllCapture();
+            if(!CanDismissApprovalDrawer)return false;
+            CloseApproval(false);
+            return true;
+        }
+        // Global Esc may belong to another application. Never undo a deliberate pin.
+        if(explicitPinned)return true;
+        if(!ui.expanded && !hover)return false;
+        CollapseToCompact(Now,false);
+        return true;
+    }
+    internal bool HandleKey(System.Windows.Input.Key key){
+        if(key==System.Windows.Input.Key.Escape)return HandleEscape();
+        if(approvalOpen){
             // Keyboard must never approve or deny a permission request.
             if(key==System.Windows.Input.Key.Enter || key==System.Windows.Input.Key.Space)return true;
-            if(key==System.Windows.Input.Key.Escape && CanDismissApprovalDrawer){CloseApproval(false);return true;}
             return false;
         }
         if(!ui.expanded)return false;
-        if(key==System.Windows.Input.Key.Escape){CollapseToCompact(Now,false);return true;}
         int vis=ui.VisibleRowCount;
         if(vis<=0)return false;
         if(key==System.Windows.Input.Key.Down){
@@ -1538,7 +1550,7 @@ partial class Pulse : Window {
         internal Desktop.Display display;
         internal Drawing.Point cursor;
         internal Drawing.Rectangle bounds;
-        internal bool visible,held,systemMotion=true;
+        internal bool visible,held,escapeDown,systemMotion=true;
     }
     FrameSample simulatedFrame;
     void RefreshFrame(){
@@ -1564,15 +1576,11 @@ partial class Pulse : Window {
         if(cursorValid && wasVisible && (sample!=null || hwnd!=IntPtr.Zero)){
             bool lDown=sample==null && (GetAsyncKeyState(VK_LBUTTON)&0x8000)!=0;
             bool rDown=sample==null && (GetAsyncKeyState(VK_RBUTTON)&0x8000)!=0;
-            bool escDown=sample==null && (GetAsyncKeyState(VK_ESCAPE)&0x8000)!=0;
+            bool escDown=sample!=null?sample.escapeDown:(GetAsyncKeyState(VK_ESCAPE)&0x8000)!=0;
             bool outsideClick=(lDown && !lastLeftDown) || (rDown && !lastRightDown);
             bool escPressed=escDown && !lastEscDown;
             lastLeftDown=lDown;lastRightDown=rDown;lastEscDown=escDown;
-            if(escPressed && !menu.Visible){
-                ReleaseAllCapture();
-                if(CanDismissApprovalDrawer)CloseApproval(false);
-                else if((ui.expanded || hover) && !approvalOpen)CollapseToCompact(t,false);
-            }
+            if(escPressed && !menu.Visible)HandleEscape();
             var bounds=sample==null?ActiveHoverRect(display):sample.bounds;
             StepHover(t,cur,t*1000,bounds,lDown || rDown,outsideClick,PanelMenuOpen,edge,held);
         }else{

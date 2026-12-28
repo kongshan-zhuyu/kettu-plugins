@@ -25,6 +25,7 @@ sealed class RemoteSnapshot {
         public string waitingKind {get;set;}
         public long? startedAt {get;set;}
         public Plan plan {get;set;}
+        public string project {get;set;}
         public string model {get;set;}
         public string agentId {get;set;}
     }
@@ -107,7 +108,7 @@ sealed class RemoteSnapshot {
                         data.hosts.Any(h=>h==null || !Identifier(h.id,128) || !Field(h.name,256) || !Field(h.platform,64)) ||
                         data.hosts.Select(h=>h.id).Distinct().Count()!=data.hosts.Length ||
                         data.activeSessions.Any(s=>s==null || !Identifier(s.sessionId,200) || !Identifier(s.hostId,128) ||
-                            !Field(s.phase,128) || !Field(s.waitingKind,64) || !Field(s.agentId,256) || !Field(s.model,120) ||
+                            !Field(s.phase,128) || !Field(s.waitingKind,64) || !Field(s.agentId,256) || !Field(s.model,120) || !Field(s.project,128) ||
                             s.startedAt<0 || (s.plan!=null && (s.plan.done<0 || s.plan.total<0 || !Field(s.plan.step,1024))) ||
                             (s.status!="waiting" && s.status!="sign_in" && s.status!="running" && s.status!="starting")))return null;
                     data.content=content;
@@ -134,7 +135,7 @@ sealed class RemoteSnapshot {
         foreach(var item in activeSessions){
             if(!online.Contains(item.hostId) || !seen.Add(SessionRecord.KeyFor(item.hostId,item.sessionId)))continue;
             var row=new SessionRecord{
-                id=item.sessionId,hostId=item.hostId,hostIsSelf=false,state=item.status,agent=item.agentId,model=item.model,
+                id=item.sessionId,hostId=item.hostId,hostIsSelf=false,state=item.status,agent=item.agentId,model=item.model,projectName=item.project,
                 waiting=item.status=="waiting" || item.status=="sign_in",waitingKind=item.waitingKind,
                 turnStartedAt=item.startedAt,updatedAt=updatedAt,
                 activity=new SessionActivity{kind=item.phase},
@@ -208,7 +209,8 @@ partial class Pulse {
             remoteDone.RemoveAll(d=>d.hostId==row.hostId && d.sessionId==row.id);
             remoteDone.Insert(0,new RecentDoneRecord{
                 id="snapshot:"+next.updatedAt+":"+row.Key,hostId=row.hostId,hostIsSelf=false,sessionId=row.id,
-                agent=row.agent,deviceLabel=row.deviceLabel,endedAt=now,outcome="ended",snapshotEnd=true,
+                agent=row.agent,deviceLabel=row.deviceLabel,projectName=row.projectName,model=row.model,
+                endedAt=now,outcome="ended",snapshotEnd=true,
                 // The separate neutral toast handles notification, never a local completion.
                 restored=true
             });
@@ -238,7 +240,8 @@ partial class Pulse {
 
     static bool SameRemoteRow(SessionRecord a,SessionRecord b){
         return a.hostId==b.hostId && a.id==b.id && a.state==b.state && a.phase==b.phase &&
-            a.waitingKind==b.waitingKind && a.turnStartedAt==b.turnStartedAt && a.agent==b.agent && a.model==b.model &&
+            a.waitingKind==b.waitingKind && a.turnStartedAt==b.turnStartedAt && a.agent==b.agent &&
+            a.model==b.model && a.projectName==b.projectName &&
             a.deviceLabel==b.deviceLabel && (a.plan==b.plan || (a.plan!=null && b.plan!=null &&
                 a.plan.done==b.plan.done && a.plan.total==b.plan.total));
     }
