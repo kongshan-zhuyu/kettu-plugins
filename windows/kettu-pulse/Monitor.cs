@@ -438,7 +438,7 @@ partial class Pulse : Window {
     }
     void OnFocusLost(){
         ReleaseAllCapture();
-        if(explicitPinned && !approvalOpen && !menu.Visible)CollapseToCompact(Now);
+        SetInteractiveFocus(false);
     }
     internal void ApplyWindowExStyle(){
         if(hwnd==IntPtr.Zero)return;
@@ -748,7 +748,9 @@ partial class Pulse : Window {
             ReleaseAllCapture();
             if(approvalOpen){
                 if(CanDismissApprovalDrawer)CloseApproval(false);
-            }else if(ui.expanded || explicitPinned || hover || listUntil>t){
+            }else if(explicitPinned){
+                SetInteractiveFocus(false);
+            }else if(ui.expanded || hover || listUntil>t){
                 CollapseToCompact(t,true);
             }
             return;
@@ -979,13 +981,8 @@ partial class Pulse : Window {
         outsideSince=-1;
         requireLeaveBeforeHover=false;
         if(explicitPinned){
-            explicitPinned=false;
-            hover=true;
-            navHoverRetain=true;
-            openerMode=OpenerMode.Hover;
+            // Let Kettu take focus without changing the user's pin.
             SetInteractiveFocus(false);
-            ui.explicitPinned=false;
-            ui.InvalidateVisual();
         }else if(ui.expanded && !hover){
             hover=true;
             navHoverRetain=true;
@@ -1616,7 +1613,7 @@ partial class Pulse : Window {
             ReleaseAllCapture();
             SetInteractiveFocus(false);
             SetMousePassThrough(true);
-            ui.job=null;ui.others=Empty;ui.expanded=false;ui.dwellActive=false;ui.selectedIndex=-1;ui.activeToast=null;ui.UpdateHoverRow(null);
+            ui.job=null;ui.others=Empty;ui.expanded=ui.explicitPinned=false;ui.dwellActive=false;ui.selectedIndex=-1;ui.activeToast=null;ui.UpdateHoverRow(null);
             warmZone=false;
             timer.Interval=TimeSpan.FromMilliseconds(t<navigationUntil?Math.Min(300,Math.Max(16,(navigationUntil-t)*1000)):
                 idleSince>=0?40:watchEdge?80:300);

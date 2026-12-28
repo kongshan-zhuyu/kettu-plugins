@@ -1006,7 +1006,31 @@ partial class Pulse {
                 Checks.Check(f.visible && !w.ui.expanded,mode+" compact restored without stationary reopen");
                 tick(5.1,away);tick(5.2,edge);tick(5.42,edge);
                 Checks.Check(w.ui.expanded,mode+" reentry enables hover again");
+                w.StepHover(5.43,away,5430,f.bounds,buttonsDown:true,outsideClick:true);
+                Checks.Check(!w.ui.expanded,mode+" unpinned outside click still collapses");
+                w.TogglePin();tick(5.44,edge);
+                w.OnFocusLost();tick(5.45,away);
+                Checks.Check(w.explicitPinned && w.ui.expanded && w.ui.explicitPinned && !w.interactiveFocused &&
+                    w.openerMode==OpenerMode.Pinned,mode+" focus loss releases focus without unpinning");
+                w.StepHover(5.46,away,5460,f.bounds,buttonsDown:true,outsideClick:true);
+                tick(5.47,away);
+                Checks.Check(w.explicitPinned && w.ui.expanded && w.openerMode==OpenerMode.Pinned,
+                    mode+" pinned outside click stays expanded");
+                Checks.Draw(w.ui,1);
+                var collapse=w.ui.CollapseButtonRect;
+                var caret=new Point(collapse.Left+collapse.Width/2,collapse.Top+collapse.Height/2);
+                w.PressAt(caret,1);w.ReleaseAt(caret);
                 tick(5.5,away);tick(5.95,away);
+                Checks.Check(!w.ui.expanded && !w.explicitPinned && !w.ui.explicitPinned,
+                    mode+" collapse button clears pin");
+                w.TogglePin();tick(5.96,away);
+                w.DodgeNow(5.96,10);tick(5.97,away);
+                Checks.Check(!w.explicitPinned && !w.ui.expanded,mode+" dodge clears pin");
+                w.TogglePin();tick(5.98,away);
+                frame.settings.HideFullscreen=true;f.display.fullscreen=true;tick(5.99,away);
+                Checks.Check(!f.visible && !w.explicitPinned && !w.ui.explicitPinned && !w.ui.expanded,
+                    mode+" fullscreen hide clears pin");
+                f.display.fullscreen=false;
                 var confirmedHistory=Enumerable.Range(0,12).Select(i=>new RecentDoneRecord{
                     id="h"+i,sessionId="local-"+i,hostId="self-id",endedAt=at+5000-i*1000,outcome="end_turn",restored=true
                 }).ToArray();
@@ -1042,7 +1066,8 @@ partial class Pulse {
                 tick(6.35,oldPill);
                 w.ApplySync(historyFrame);
                 tick(6.40,oldPill);
-                Checks.Check(f.visible && w.ui.expanded && !w.explicitPinned && !w.interactiveFocused &&
+                Checks.Check(f.visible && w.ui.expanded && w.explicitPinned && w.ui.explicitPinned && !w.interactiveFocused &&
+                    w.openerMode==OpenerMode.Pinned && !w.navHoverRetain &&
                     w.ui.doneExpanded && Math.Abs(w.ui.scrollOffset-savedScroll)<0.5 &&
                     calls.Last()=="kettu://session/local-11",
                     mode+" confirmed history switch keeps expanded, scroll and older state across focus loss and sync");
@@ -1053,7 +1078,11 @@ partial class Pulse {
                 Checks.Check(f.visible && w.ui.expanded && !w.ui.doneExpanded && w.ui.scrollOffset==0 &&
                     w.ui.VisibleRowCount==3,mode+" ReturnRecent resets scroll and older state while staying open");
                 tick(6.5,away);tick(6.95,away);
-                Checks.Check(!f.visible && !w.navHoverRetain,mode+" moving away after confirmed switch hides per original leave grace");
+                Checks.Check(f.visible && w.ui.expanded && w.explicitPinned,
+                    mode+" pinned session switch survives pointer leave grace");
+                w.TogglePin();tick(6.96,away);
+                Checks.Check(!f.visible && !w.ui.expanded && !w.explicitPinned && !w.ui.explicitPinned,
+                    mode+" unchecking pin collapses history");
                 // Unconfirmed remote offline target still avoids
                 var offlineRemote=new SessionRecord{id="r1",hostId="peer",hostIsSelf=false,state="ready"};
                 historyFrame.sessions=syncedReady.Concat(new[]{offlineRemote}).ToArray();
@@ -2672,7 +2701,7 @@ partial class Pulse {
                 frame.sessions=activeSessions;
                 devBot.working=1;
                 w.ApplySync(frame);
-                w.TogglePin();
+                Checks.Check(w.explicitPinned && w.openerMode==OpenerMode.Pinned,"history navigation preserves pin across active sync");
                 Checks.Check(w.Present(20,false,now) && w.ui.expanded && !w.ui.HistoryOnly,"active mode opens with completed section");
                 w.ui.doneExpanded=true;
                 draw();
