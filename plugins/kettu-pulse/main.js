@@ -327,6 +327,7 @@ function groupByBot(bots, sessions, selfId = 'local', directOwners = new Map()) 
   const owners = new Map(bots.filter(b => b.sessionId).map(b => [b.sessionId, b]))
   const parents = new Map(sessions.map(s => [hostKey(s.hostId ?? selfId, s.id), s.parentId]))
   return (id, origin, parentId, hostId = null, allowDirect = true) => {
+    if (!isLocalHost(hostId, selfId)) return
     if (origin === 'bot_main') return owners.get(id)
     const effectiveHost = hostId ?? selfId
     const local = isLocalHost(effectiveHost, selfId)
@@ -366,7 +367,7 @@ async function snapshot(settings, generation) {
     working: b.working, needsUser: b.needsUser, sessionId: b.sessionId ?? null
   }))
   const hosts = (machines || []).map(h => ({
-    id: h.id, name: h.name, platform: h.platform, online: h.online, isSelf: !!h.isSelf
+    id: h.id, name: h.name, platform: h.platform, online: h.online === true, isSelf: !!h.isSelf
   }))
   // SessionInfo in 0.1.98 describes sessions on this host and has no host fields.
   if (!hosts.some(h => h.isSelf)) {
@@ -412,6 +413,7 @@ async function snapshot(settings, generation) {
     // Bound simultaneous reads. A settings change also cancels the remaining batches.
     for (let i = 0; i < sessions.length && generation === epoch; i += 4) {
       await Promise.all(sessions.slice(i, i + 4).map(async (row, offset) => {
+        if (!isLocalHost(row.hostId, self.id)) return
         // Reuse only filtered text for unchanged, finished turns in this list.
         const endedAt = source[i + offset].lastTurn?.endedAt
         const cached = previews.get(row.id)

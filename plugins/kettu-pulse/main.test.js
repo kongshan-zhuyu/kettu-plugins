@@ -149,6 +149,16 @@ test('parent chains, missing main rows, cycles, local and remote host labels', a
   assert.equal(h.last().sessions[0].hostId, h.last().hosts[0].id)
 })
 
+test('remote Bot origins cannot borrow a local owner and offline remains explicit', async () => {
+  const h = sandbox({ showTitles: true, preview: true }, [session('main', 'bot_main'), { ...session('main', 'bot_main'), hostId: 'other' },
+    { ...session('work', 'bot_work', 'main'), hostId: 'other' }])
+  h.api['remote.hosts.list'] = () => [{ id: 'other', online: false }]
+  await h.ready()
+  assert.deepEqual(h.last().sessions.map(s => s.botId), ['b', null, null])
+  assert.equal(h.calls.filter(([name]) => name === 'sessions.read').length, 1)
+  assert.equal(h.last().hosts.find(h => h.id === 'other').online, false)
+})
+
 test('remote snapshot access is opt-in and settings changes reach the companion', async () => {
   const h = sandbox()
   await h.ready()
@@ -392,7 +402,8 @@ test('execute approvals bind id and token, allow_once and deny by valid request 
 test('session attribution stays separate from request validity and rejects heuristic guessing', async () => {
   const rows = [
     { ...session('solo-wait'), title: '同名标题', waiting: 1, attention: 'permission' },
-    { ...session('remote-only'), hostId: 'other' }
+    { ...session('remote-only'), hostId: 'other' },
+    { ...session('solo-wait'), hostId: 'other' }
   ]
   const h = sandbox({ showTitles: true }, rows)
   h.api['remote.hosts.list'] = () => [

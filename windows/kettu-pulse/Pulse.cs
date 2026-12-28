@@ -169,6 +169,7 @@ sealed partial class SessionRecord {
     }
 }
 sealed class ToastNotice {
+    internal bool Remote;
     internal string Kind, Title, Body;
     internal int Priority;
     internal double Started, DurationMs, RemainingMs;
@@ -473,7 +474,7 @@ partial class Capsule : FrameworkElement {
             var rec=row.Completion;
             BotGroup bg=null;
             string botId=null;
-            if(!String.IsNullOrEmpty(rec.botId)){
+            if(row.TargetLocal && !String.IsNullOrEmpty(rec.botId)){
                 if(knownBots.TryGetValue(rec.botId,out bg))botId=bg.Bot.id;
                 else if(!String.IsNullOrEmpty(rec.botName))botId=rec.botId;
             }

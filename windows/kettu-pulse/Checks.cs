@@ -516,6 +516,9 @@ class Checks {
 }
 
 partial class Pulse {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.U1)]
+    static extern bool CreateSymbolicLink(string link,string target,int flags);
     internal static void CheckRemote(){
         string path=Path.GetTempFileName();
         using(var transport=new NativeStdio(Stream.Null,Stream.Null)){
@@ -573,13 +576,74 @@ partial class Pulse {
                 pulse.ApplySnapshot(null);
                 Checks.Check(state.Running==1 && pulse.activeToast==null,"unreadable snapshot never implies completion");
                 pulse.ApplySnapshot(active);
-                pulse.ApplySnapshot(read(13,true,new object[0]));
+                Checks.Check(state.Running==1 && pulse.snapshot==null,"rollback after damage cannot revive a job");
+                pulse.ApplySnapshot(read(13,true,new object[]{job}));
+                Checks.Check(state.Running==2,"new snapshot after rollback recovers");
+                pulse.ApplySnapshot(read(14,true,new object[0]));
                 Checks.Check(state.Running==1 && pulse.activeToast!=null && pulse.activeToast.Kind=="ended" &&
                     state.Finished==0,"online disappearance yields neutral alert without synthetic outcome");
                 pulse.ApplySnapshot(active);
+                Checks.Check(state.Running==1,"older active snapshot cannot undo completion");
+                long now=NativeStdio.NowMs;
+                frame.recentDone=new[]{new RecentDoneRecord{id="finished",sessionId="another",endedAt=now}};
+                pulse.ReceiveFrame(frame);
+                Checks.Check(state.Finished==1 && pulse.activeToast!=null && pulse.activeToast.Remote,"local finish preserves remote neutral hint");
+                frame.bots=new[]{new BotInfo{id="b",sessionId="same"}};
+                var approval=new ApprovalCard{id="a",token="t",sessionId="same",verifiedSession=true,expiresAt=now+60000};
+                frame.approvals=new[]{approval};
+                frame.sessions=new[]{local,new SessionRecord{id="same",hostId="peer",state="idle",updatedAt=5}};
+                pulse.ReceiveFrame(frame);
+                pulse.ApplySnapshot(read(15,true,new object[]{job}));
+                Checks.Check(state.Running+state.Waiting==2 && state.VerifiedSessionFor(approval)==local &&
+                    local.HasUniqueApproval && !state.jobs.Single(s=>!s.Local).HasApproval,"stale idle replaced and approval unique locally");
+                Checks.Check(state.Groups.Bots.Single().MainTarget==local &&
+                    new SessionGroups(new PulseSync{bots=frame.bots,sessions=new[]{remote}}).Bots.Single().MainTarget.Local,
+                    "remote collision cannot capture local Bot main");
+                pulse.ApplySnapshot(read(16,false,new object[]{job}));
+                Checks.Check(pulse.NavigationUri(remote)==null,"snapshot offline blocks even a listed plugin row");
+                long pendingGeneration=pulse.remoteGeneration;
+                peer.online=false;
+                pulse.ReceiveFrame(frame);
+                Checks.Check(!pulse.remoteTimer.IsEnabled && pulse.NavigationUri(remote)==null && pulse.remoteRows.Length==0,
+                    "plugin offline overrides snapshot and blocks URI");
+                peer.online=true;
+                frame.sessions=new[]{local};
+                pulse.ReceiveFrame(frame);
+                pulse.ApplyPolled(pendingGeneration,null,read(17,true,new object[]{job}));
+                Checks.Check(pulse.snapshot==null && pulse.NavigationUri(remote)==null,"poll across disable and re-enable discarded");
+                frame.approvals=new ApprovalCard[0];
                 frame.settings.RemoteSessions=false;
                 pulse.ReceiveFrame(frame);
                 Checks.Check(!pulse.remoteTimer.IsEnabled && state.Running==1 && pulse.snapshot==null,"disable clears snapshot");
+                var cached=read(20,true,new object[]{job});
+                var stamp=File.GetLastWriteTimeUtc(path);
+                string replacement=path+".new";
+                try{
+                    File.WriteAllText(replacement,File.ReadAllText(path).Replace("execute","changed"));
+                    File.SetLastWriteTimeUtc(replacement,stamp);
+                    File.Replace(replacement,path,null);
+                    Checks.Check(RemoteSnapshot.Read(path,cached).activeSessions.Single().phase=="changed","equal size and timestamp atomic replacement");
+                }finally{File.Delete(replacement);}
+                string link=path+".link";
+                if(CreateSymbolicLink(link,path,2) || CreateSymbolicLink(link,path,0)){
+                    try{Checks.Check(RemoteSnapshot.Read(link,null)==null,"file symlink rejected");}
+                    finally{File.Delete(link);}
+                }
+                string dirLink=path+".dir";
+                if(CreateSymbolicLink(dirLink,Path.GetDirectoryName(path),3) || CreateSymbolicLink(dirLink,Path.GetDirectoryName(path),1)){
+                    try{Checks.Check(RemoteSnapshot.Read(Path.Combine(dirLink,Path.GetFileName(path)),null)==null,"directory symlink rejected");}
+                    finally{Directory.Delete(dirLink);}
+                }
+                File.WriteAllText(path,json.Serialize(new {version=1,updatedAt=21,
+                    hosts=Enumerable.Range(0,65).Select(i=>new {id="p"+i}).ToArray(),activeSessions=new object[0]}));
+                Checks.Check(RemoteSnapshot.Read(path,null)==null,"snapshot host count bounded");
+                Checks.Check(read(21,true,Enumerable.Repeat<object>(job,513).ToArray())==null &&
+                    read(21,true,new object[]{new {hostId="peer",sessionId="x",status="running",agentId=new string('a',257)}})==null,
+                    "oversized row count and abnormal fields rejected");
+                File.WriteAllText(path,new string(' ',1048577));
+                Checks.Check(RemoteSnapshot.Read(path,null)==null,"snapshot byte cap");
+                File.WriteAllText(path,new string('[',32)+new string(']',32));
+                Checks.Check(RemoteSnapshot.Read(path,null)==null,"deep JSON rejected");
                 File.WriteAllText(path,"{");
                 Checks.Check(RemoteSnapshot.Read(path,null)==null,"malformed snapshot ignored");
                 File.WriteAllText(path,"{\"version\":2,\"updatedAt\":1,\"hosts\":[],\"activeSessions\":[]}");
@@ -640,6 +704,7 @@ partial class Pulse {
                 Checks.Check(launches.Single()==prefix+"a%20b%3F%23%25%E4%B8%AD%E6%96%87","encoded single local URI, double click opens once");
                 cap.demo=true;draw();click(point(0));cap.demo=false;
                 var remote=new SessionRecord{id="remote#1",hostId="pc 2?",state="running"};
+                window.state.Next(new PulseSync{sessions=new[]{remote},hosts=new[]{new HostInfo{id="pc 2?",online=true}}},0,1);
                 cap.others=new[]{remote};draw();
                 click(point(1));
                 Checks.Check(launches.Count==2 && launches.Last()==prefix+"pc%202%3F/remote%231","ordinary remote link and demo isolation");
@@ -660,6 +725,7 @@ partial class Pulse {
                 Checks.Check(launches.Last()==prefix+"row16","scrolled compact row target");
                 var main=new SessionRecord{id="main",botId="dev",origin="bot_main",hostId="peer",state="running"};
                 var work=new SessionRecord{id="work",botId="dev",origin="bot_work",hostId="peer",state="running"};
+                window.state.Next(new PulseSync{sessions=new[]{main,work},hosts=new[]{new HostInfo{id="peer",online=true}}},0,1);
                 var bot=new BotInfo{id="dev",sessionId="main",name="Dev"};
                 cap.groups=new SessionGroups(new PulseSync{bots=new[]{bot},sessions=new[]{work,main}});
                 cap.job=work;cap.others=new[]{main};draw();
@@ -695,6 +761,8 @@ partial class Pulse {
                 var history=Enumerable.Range(0,12).Select(i=>new RecentDoneRecord{id="turn"+i,sessionId="s"+i,
                     hostId=i==0?"self-id":"peer",endedAt=100000-i,outcome="end_turn"}).ToArray();
                 state.Next(new PulseSync{recentDone=history,hosts=new[]{new HostInfo{id="self-id",isSelf=true}}},0,100000);
+                window.state.Next(new PulseSync{sessions=history.Skip(1).Select(h=>new SessionRecord{id=h.sessionId,hostId="peer"}).ToArray(),
+                    hosts=new[]{new HostInfo{id="peer",online=true}}},0,1);
                 cap.active=0;cap.waiting=0;
                 cap.job=state.History[0];cap.others=state.OtherRows(true);draw();
                 click(point(0));click(point(1));
@@ -753,6 +821,8 @@ partial class Pulse {
         Checks.Check(new PulseOptions().IdleHoverWake && !options.IdleHoverWake,"idle wake default and native opt out");
         options.IdleHoverWake=true;
         Checks.Check(!IdleEligible(0,d),"no history no wake");
+        frame.hosts=new[]{new HostInfo{id="peer",online=true}};
+        frame.sessions=new[]{new SessionRecord{id="real",hostId="peer",state="idle"}};
         frame.recentDone=new[]{new RecentDoneRecord{id="turn",sessionId="real",hostId="peer",endedAt=at-60000,outcome="end_turn"}};
         ApplySync(frame);
         options.IdleHoverWake=false;
@@ -882,8 +952,8 @@ partial class Pulse {
                 Checks.Draw(w.ui,1);
                 var history=new Point(80,w.ui.FooterTop-Capsule.BottomPad-16);
                 w.PressAt(history,1);w.ReleaseAt(history);
-                Checks.Check(!f.visible && w.mousePassThrough && calls.SequenceEqual(new[]{"kettu://session/live","kettu://session/peer/history"}),
-                    mode+" unconfirmed remote history hides before launch");
+                Checks.Check(!f.visible && w.mousePassThrough && calls.SequenceEqual(new[]{"kettu://session/live","fallback"}),
+                    mode+" unconfirmed remote history opens app without URI");
                 tick(4.64,edge);
                 Checks.Check(!f.visible,mode+" navigation suppression covers 2.99 seconds");
                 tick(4.66,edge);tick(4.77,edge);tick(5.05,edge);
@@ -970,6 +1040,7 @@ partial class Pulse {
                 Checks.Check(!f.visible && calls.Count==beforeInvalid+1 && calls.Last()=="fallback",mode+" invalid history fallback unobscured");
                 tick(14.24,away);tick(14.3,edge);tick(14.41,edge);tick(14.52,edge);
                 recent.sessionId="fail";
+                frame.hosts=new[]{new HostInfo{id="peer",online=true}};
                 frame.sessions=new[]{new SessionRecord{id="fail",hostId="peer",hostIsSelf=false,state="ready"}};
                 w.ApplySync(frame);
                 int beforeFail=calls.Count;

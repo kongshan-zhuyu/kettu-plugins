@@ -763,11 +763,11 @@ partial class Pulse : Window {
             }
         }
     }
-    internal void EnqueueToast(string kind,string title,string body,double t){
+    internal void EnqueueToast(string kind,string title,string body,double t,bool remote=false){
         title=ui.TitlesVisible?SessionTitles.Clean(title):null;
         body=ui.TitlesVisible?SessionTitles.Clean(body):null;
         if(String.IsNullOrEmpty(kind))kind="ended";
-        if((kind=="ended" || kind=="done") && (ui.expanded || approvalOpen || state.Finished>0))return;
+        if((kind=="ended" || kind=="done") && (ui.expanded || approvalOpen || (!remote && state.Finished>0)))return;
         // When already expanded or approving, do not interrupt with a popup — show quiet inline whisper.
         if(ui.expanded || approvalOpen){
             ui.inlineWhisperKind=kind;
@@ -777,6 +777,7 @@ partial class Pulse : Window {
             return;
         }
         var item=new ToastNotice{
+            Remote=remote,
             Kind=kind,
             Title=title??"",
             Body=body??"",
@@ -908,6 +909,12 @@ partial class Pulse : Window {
         if(!row.TargetLocal && host==null)return null;
         return "kettu://session/"+(row.TargetLocal?"":Uri.EscapeDataString(host)+"/")+Uri.EscapeDataString(id);
     }
+    string NavigationUri(SessionRecord row){
+        if(row==null)return null;
+        if(!row.TargetLocal && (!state.IsConfirmedTarget(row) || (snapshot!=null &&
+            snapshot.hosts.Any(h=>!h.online && (h.id=="local" || h.id==row.TargetHost)))))return null;
+        return SessionUri(row);
+    }
     static void LaunchSessionUri(string uri){
         // The registered protocol handler receives a single URI without a command interpreter.
         using(var process=Process.Start(new ProcessStartInfo(uri){UseShellExecute=true,ErrorDialog=false})){}
@@ -946,7 +953,7 @@ partial class Pulse : Window {
     internal WaitNavOutcome TryNavigateWaitRow(SessionRecord row,SessionRecord parentTarget,out SessionRecord navigatedTarget){
         navigatedTarget=null;
         if(row==null || ui.demo)return WaitNavOutcome.None;
-        string rowUri=SessionUri(row);
+        string rowUri=NavigationUri(row);
         bool rowConfirmed=state.IsConfirmedTarget(row);
         bool preferParentFirst=row.IsSubSession && parentTarget!=null &&
             (rowUri==null || (!rowConfirmed && state.Current!=null));
@@ -955,7 +962,7 @@ partial class Pulse : Window {
             return WaitNavOutcome.OpenedSession;
         }
         if(row.IsSubSession && parentTarget!=null){
-            string parentUri=SessionUri(parentTarget);
+            string parentUri=NavigationUri(parentTarget);
             if(parentUri!=null && TryLaunchUri(parentUri)){
                 navigatedTarget=parentTarget;
                 return WaitNavOutcome.OpenedParent;
@@ -998,12 +1005,12 @@ partial class Pulse : Window {
     }
     void NavigateSession(SessionRecord row){
         if(ui.demo || approvalOpen || launchSession==null)return;
-        string uri=SessionUri(row);
+        string uri=NavigationUri(row);
         double t=Now;
         var parentTarget=row!=null && row.IsSubSession?state.ParentSessionFor(row):null;
         bool confirmed=state.IsConfirmedTarget(row);
         if(row!=null && row.IsSubSession && parentTarget!=null && (uri==null || (!confirmed && state.Current!=null))){
-            string parentUri=SessionUri(parentTarget);
+            string parentUri=NavigationUri(parentTarget);
             if(parentUri!=null){
                 if(state.IsConfirmedTarget(parentTarget))PrepareStayOpenForNavigation();
                 else AvoidNavigation(t);
@@ -1024,13 +1031,13 @@ partial class Pulse : Window {
         if(!confirmed){
             AvoidNavigation(t);
             if(TryLaunchUri(uri))return;
-            if(parentTarget!=null && TryLaunchUri(SessionUri(parentTarget)))return;
+            if(parentTarget!=null && TryLaunchUri(NavigationUri(parentTarget)))return;
             if(openFallback!=null)openFallback();
             return;
         }
         PrepareStayOpenForNavigation();
         if(TryLaunchUri(uri))return;
-        if(parentTarget!=null && TryLaunchUri(SessionUri(parentTarget)))return;
+        if(parentTarget!=null && TryLaunchUri(NavigationUri(parentTarget)))return;
         AvoidNavigation(t);
         if(openFallback!=null)openFallback();
     }
@@ -1070,8 +1077,8 @@ partial class Pulse : Window {
         ApplyAppearance(options);
         bool sound=state.Next(frame,t,NativeStdio.NowMs);
         if(state.Finished>0){
-            toastQueue.RemoveAll(n=>n.Kind=="ended" || n.Kind=="done");
-            if(activeToast!=null && (activeToast.Kind=="ended" || activeToast.Kind=="done"))activeToast=null;
+            toastQueue.RemoveAll(n=>!n.Remote && (n.Kind=="ended" || n.Kind=="done"));
+            if(activeToast!=null && !activeToast.Remote && (activeToast.Kind=="ended" || activeToast.Kind=="done"))activeToast=null;
         }
         if(previous!=null && (previous.ShowTitles!=options.ShowTitles || previous.Preview!=options.Preview ||
             previous.ShowPlan!=options.ShowPlan))ClearPrivateText();

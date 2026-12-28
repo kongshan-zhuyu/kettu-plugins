@@ -848,8 +848,8 @@ partial class Pulse {
     UIElement BuildWaitFeedbackView(SessionRecord row,SessionRecord parent,WaitNavOutcome outcome,int pendingCount,ApprovalCard verifiedCard){
         var outer=new StackPanel{Orientation=Orientation.Vertical,Focusable=false};
         var bot=ResolveVerifiedBot(row);
-        bool rowCanOpen=SessionUri(row)!=null && (state.IsConfirmedTarget(row) || !row.IsSubSession || parent==null);
-        bool parentCanOpen=parent!=null && SessionUri(parent)!=null;
+        bool rowCanOpen=NavigationUri(row)!=null && (state.IsConfirmedTarget(row) || !row.IsSubSession || parent==null);
+        bool parentCanOpen=parent!=null && NavigationUri(parent)!=null;
 
         // 1. Session identity header (respects privacy settings strictly)
         var sourceBlock=new StackPanel{Orientation=Orientation.Vertical,Margin=new Thickness(0,2,0,10),Focusable=false};

@@ -172,10 +172,16 @@ sealed class PulseSync {
         bots=new BotInfo[0];sessions=new SessionRecord[0];recentDone=new RecentDoneRecord[0];
         approvals=new ApprovalCard[0];notices=new PulseNotice[0];hosts=new HostInfo[0];
     }
+    internal bool OnlinePeer(string id){
+        if(String.IsNullOrEmpty(id) || id=="local")return false;
+        var matches=hosts.Where(h=>h.id==id).Take(2).ToArray();
+        return matches.Length==1 && !matches[0].isSelf && matches[0].online;
+    }
     internal PulseSync WithRemote(SessionRecord[] extra){
         if(extra.Length==0)return this;
         var copy=(PulseSync)MemberwiseClone();
-        copy.sessions=sessions.Concat(extra).ToArray();
+        var keys=new HashSet<string>(extra.Select(s=>s.Key));
+        copy.sessions=sessions.Where(s=>!keys.Contains(s.Key)).Concat(extra).ToArray();
         return copy;
     }
     // Hosts can supply a reason string in place of a bare status flag.
@@ -291,7 +297,7 @@ sealed class SessionGroups {
                 owners[s]=g;
                 continue;
             }
-            if(s.origin=="bot_main"){
+            if(s.Local && s.origin=="bot_main"){
                 g=byMain[s.id].FirstOrDefault();
                 if(g!=null)owners[s]=g;
             }
@@ -313,7 +319,8 @@ sealed class SessionGroups {
         foreach(var g in Bots){
             string id=g.Bot.sessionId;
             if(String.IsNullOrWhiteSpace(id))continue;
-            var matches=frame.sessions.Where(s=>s.id==id).ToArray();
+            var matches=frame.sessions.Where(s=>s.id==id && (g.Main!=null && !g.Main.Local ?
+                s.hostId==g.Main.hostId : s.Local)).ToArray();
             if(matches.Length==1 && (g.Main==null || matches[0]==g.Main) && matches[0].origin!="bot_work" &&
                 matches[0].origin!="subagent" && (matches[0].botId==null || matches[0].botId==g.Bot.id))
                 g.MainTarget=matches[0];
@@ -392,7 +399,7 @@ sealed class MonitorState {
         SessionRecord match=null;
         foreach(var s in Current.sessions){
             if(s==null || s.id!=card.sessionId)continue;
-            if(!s.Local)return null;
+            if(!s.Local)continue;
             if(match!=null)return null;
             match=s;
         }
@@ -470,7 +477,7 @@ sealed class MonitorState {
                 verifiedCounts[c.sessionId]=n+1;
             }
         }
-        var ids=frame.sessions.ToLookup(s=>s.id);
+        var ids=frame.sessions.Where(s=>s.Local).ToLookup(s=>s.id);
         foreach(var s in frame.sessions){
             int count=0;
             bool ok=s.Local && verifiedCounts.TryGetValue(s.id,out count) && ids[s.id].Count()==1;
@@ -537,8 +544,7 @@ sealed class MonitorState {
         string targetHost=rowLocal?local:row.TargetHost;
         if(!rowLocal){
             if(String.IsNullOrEmpty(targetHost))return false;
-            var remote=hosts.FirstOrDefault(h=>h.id==targetHost);
-            if(remote!=null && !remote.online)return false;
+            if(!Current.OnlinePeer(targetHost))return false;
         }
         foreach(var s in Current.sessions){
             if(s==null || s.id!=id)continue;
