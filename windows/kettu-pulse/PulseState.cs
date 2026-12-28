@@ -94,6 +94,8 @@ sealed partial class SessionRecord {
 }
 
 sealed class RecentDoneRecord {
+    internal bool snapshotEnd;
+    internal string deviceLabel;
     internal bool? hostIsSelf;
     public string hostId {get;set;}
     public string agent {get;set;}
@@ -107,7 +109,7 @@ sealed class RecentDoneRecord {
         return "已结束";
     }}
     internal SessionRecord AsSession(){
-        return new SessionRecord{id=id,hostId=hostId,hostIsSelf=hostIsSelf,title=title,origin=origin,botId=botId,agent=agent,Completion=this};
+        return new SessionRecord{id=id,hostId=hostId,hostIsSelf=hostIsSelf,title=title,origin=origin,botId=botId,agent=agent,deviceLabel=deviceLabel,Completion=this};
     }
     public string id {get;set;}
     public string sessionId {get;set;}
@@ -177,11 +179,16 @@ sealed class PulseSync {
         var matches=hosts.Where(h=>h.id==id).Take(2).ToArray();
         return matches.Length==1 && !matches[0].isSelf && matches[0].online;
     }
-    internal PulseSync WithRemote(SessionRecord[] extra){
-        if(extra.Length==0)return this;
+    internal PulseSync WithRemote(SessionRecord[] extra,List<RecentDoneRecord> history){
+        if(extra.Length==0 && history.Count==0)return this;
         var copy=(PulseSync)MemberwiseClone();
         var keys=new HashSet<string>(extra.Select(s=>s.Key));
         copy.sessions=sessions.Where(s=>!keys.Contains(s.Key)).Concat(extra).ToArray();
+        if(history.Count>0){
+            var seen=new HashSet<string>();
+            copy.recentDone=recentDone.Concat(history).OrderByDescending(d=>d.endedAt)
+                .Where(d=>String.IsNullOrWhiteSpace(d.sessionId) || seen.Add(SessionRecord.KeyFor(d.hostId,d.sessionId))).ToArray();
+        }
         return copy;
     }
     // Hosts can supply a reason string in place of a bare status flag.
@@ -550,6 +557,9 @@ sealed class MonitorState {
         if(!rowLocal){
             if(String.IsNullOrEmpty(targetHost))return false;
             if(!Current.OnlinePeer(targetHost))return false;
+            // Only locally observed departures still in the live history can stand in for an active row.
+            if(row.Ended && row.Completion.snapshotEnd)
+                return Current.settings.RemoteSessions && History.Any(h=>h.Completion==row.Completion);
         }
         foreach(var s in Current.sessions){
             if(s==null || s.id!=id)continue;

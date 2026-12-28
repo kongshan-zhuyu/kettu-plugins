@@ -25,6 +25,7 @@ sealed class RemoteSnapshot {
         public string waitingKind {get;set;}
         public long? startedAt {get;set;}
         public Plan plan {get;set;}
+        public string model {get;set;}
         public string agentId {get;set;}
     }
 
@@ -106,7 +107,7 @@ sealed class RemoteSnapshot {
                         data.hosts.Any(h=>h==null || !Identifier(h.id,128) || !Field(h.name,256) || !Field(h.platform,64)) ||
                         data.hosts.Select(h=>h.id).Distinct().Count()!=data.hosts.Length ||
                         data.activeSessions.Any(s=>s==null || !Identifier(s.sessionId,200) || !Identifier(s.hostId,128) ||
-                            !Field(s.phase,128) || !Field(s.waitingKind,64) || !Field(s.agentId,256) ||
+                            !Field(s.phase,128) || !Field(s.waitingKind,64) || !Field(s.agentId,256) || !Field(s.model,120) ||
                             s.startedAt<0 || (s.plan!=null && (s.plan.done<0 || s.plan.total<0 || !Field(s.plan.step,1024))) ||
                             (s.status!="waiting" && s.status!="sign_in" && s.status!="running" && s.status!="starting")))return null;
                     data.content=content;
@@ -133,7 +134,7 @@ sealed class RemoteSnapshot {
         foreach(var item in activeSessions){
             if(!online.Contains(item.hostId) || !seen.Add(SessionRecord.KeyFor(item.hostId,item.sessionId)))continue;
             var row=new SessionRecord{
-                id=item.sessionId,hostId=item.hostId,hostIsSelf=false,state=item.status,agent=item.agentId,
+                id=item.sessionId,hostId=item.hostId,hostIsSelf=false,state=item.status,agent=item.agentId,model=item.model,
                 waiting=item.status=="waiting" || item.status=="sign_in",waitingKind=item.waitingKind,
                 turnStartedAt=item.startedAt,updatedAt=updatedAt,
                 activity=new SessionActivity{kind=item.phase},
@@ -146,12 +147,8 @@ sealed class RemoteSnapshot {
         return rows.ToArray();
     }
 
-    // A disappearance is only an end hint, never confirmation of success.
-    // No comparisons across missing snapshots, host disconnects or local settings changes.
-    internal bool LeftActiveList(SessionRecord[] before,SessionRecord[] after){
-        if(before.Length==0 || hosts.Any(h=>h.id=="local" && !h.online))return false;
-        var live=new HashSet<string>(after.Select(s=>s.Key));
-        return before.Any(s=>!live.Contains(s.Key) && hosts.Any(h=>h.id==s.hostId && h.online));
+    internal bool Online(string id){
+        return !hosts.Any(h=>h.id=="local" && !h.online) && hosts.Any(h=>h.id==id && h.online);
     }
 }
 
@@ -160,6 +157,7 @@ partial class Pulse {
     PulseSync pluginFrame;
     RemoteSnapshot snapshot;
     SessionRecord[] remoteRows=new SessionRecord[0];
+    readonly List<RecentDoneRecord> remoteDone=new List<RecentDoneRecord>();
     bool readingSnapshot;
     long latestSnapshotAt,remoteGeneration;
     string snapshotPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -179,7 +177,45 @@ partial class Pulse {
             snapshot=null;
         }
         remoteRows=snapshot==null?new SessionRecord[0]:snapshot.Rows(frame);
-        ApplySync(frame.WithRemote(remoteRows));
+        PruneRemoteHistory();
+        foreach(var item in remoteDone){
+            var row=item.AsSession();
+            PulseSync.ResolveDevice(row,frame.hosts);
+            item.deviceLabel=row.deviceLabel;
+        }
+        ApplySync(frame.WithRemote(remoteRows,remoteDone));
+    }
+
+    bool PruneRemoteHistory(){
+        if(remoteDone.Count==0)return false;
+        var active=new HashSet<string>(pluginFrame.sessions.Where(s=>s.Active).Select(s=>s.Key));
+        if(snapshot!=null)
+            active.UnionWith(snapshot.activeSessions.Select(s=>SessionRecord.KeyFor(s.hostId,s.sessionId)));
+        return remoteDone.RemoveAll(d=>!remoteTimer.IsEnabled || !pluginFrame.OnlinePeer(d.hostId) ||
+            (snapshot!=null && !snapshot.Online(d.hostId)) || active.Contains(SessionRecord.KeyFor(d.hostId,d.sessionId)))>0;
+    }
+
+    // Compare actual snapshot membership, not rows hidden by a newer plugin frame.
+    bool RecordDepartures(RemoteSnapshot next){
+        if(remoteRows.Length==0)return false;
+        var active=new HashSet<string>(next.activeSessions.Select(s=>SessionRecord.KeyFor(s.hostId,s.sessionId)));
+        active.UnionWith(pluginFrame.sessions.Where(s=>s.Active).Select(s=>s.Key));
+        long now=NativeStdio.NowMs;
+        bool added=false;
+        foreach(var row in remoteRows){
+            if(active.Contains(row.Key) || !next.Online(row.hostId) || !pluginFrame.OnlinePeer(row.hostId) ||
+                SessionUri(row)==null)continue;
+            remoteDone.RemoveAll(d=>d.hostId==row.hostId && d.sessionId==row.id);
+            remoteDone.Insert(0,new RecentDoneRecord{
+                id="snapshot:"+next.updatedAt+":"+row.Key,hostId=row.hostId,hostIsSelf=false,sessionId=row.id,
+                agent=row.agent,deviceLabel=row.deviceLabel,endedAt=now,outcome="ended",snapshotEnd=true,
+                // The separate neutral toast handles notification, never a local completion.
+                restored=true
+            });
+            if(remoteDone.Count>10)remoteDone.RemoveAt(10);
+            added=true;
+        }
+        return added;
     }
 
     async void PollRemote(object sender,EventArgs args){
@@ -202,7 +238,7 @@ partial class Pulse {
 
     static bool SameRemoteRow(SessionRecord a,SessionRecord b){
         return a.hostId==b.hostId && a.id==b.id && a.state==b.state && a.phase==b.phase &&
-            a.waitingKind==b.waitingKind && a.turnStartedAt==b.turnStartedAt && a.agent==b.agent &&
+            a.waitingKind==b.waitingKind && a.turnStartedAt==b.turnStartedAt && a.agent==b.agent && a.model==b.model &&
             a.deviceLabel==b.deviceLabel && (a.plan==b.plan || (a.plan!=null && b.plan!=null &&
                 a.plan.done==b.plan.done && a.plan.total==b.plan.total));
     }
@@ -213,12 +249,11 @@ partial class Pulse {
         if(next!=null)latestSnapshotAt=next.updatedAt;
         snapshot=next;
         var rows=next==null?new SessionRecord[0]:next.Rows(pluginFrame);
-        if(rows.Length==0 && remoteRows.Length==0)return;
-        bool ended=pluginFrame.settings.NotifyEnd && previous!=null && next!=null &&
-            next.updatedAt>previous.updatedAt && next.LeftActiveList(remoteRows,rows);
-        if(!ended && rows.Length==remoteRows.Length && rows.Zip(remoteRows,SameRemoteRow).All(equal=>equal))return;
+        bool pruned=PruneRemoteHistory();
+        bool ended=previous!=null && next!=null && next.updatedAt>previous.updatedAt && RecordDepartures(next);
+        if(!ended && !pruned && rows.Length==remoteRows.Length && rows.Zip(remoteRows,SameRemoteRow).All(equal=>equal))return;
         remoteRows=rows;
-        ApplySync(pluginFrame.WithRemote(rows));
-        if(ended)EnqueueToast("ended","远程会话已离开活跃列表",null,Now,true);
+        ApplySync(pluginFrame.WithRemote(rows,remoteDone));
+        if(ended && pluginFrame.settings.NotifyEnd)EnqueueToast("ended","远程会话已离开活跃列表",null,Now,true);
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
@@ -74,46 +75,40 @@ sealed partial class SessionRecord {
     internal bool IsBotSession {
         get{return !String.IsNullOrEmpty(botId) || origin=="bot_main" || origin=="bot_work";}
     }
-    // Capture a known model family and bounded version, never an arbitrary deployment suffix.
-    static readonly System.Text.RegularExpressions.Regex PublicModel=new System.Text.RegularExpressions.Regex(
-        @"\A(?<base>gpt-(?:6\.2-sol|(?:4o|[456](?:\.[0-9])?)(?:-astra)?)|o[134]|" +
-        @"claude-(?:(?:opus|sonnet|haiku)-[345](?:[.-][0-9])?|[345](?:[.-][0-9])?-(?:opus|sonnet|haiku))|" +
-        @"gemini-4-neon\z|gemini-[123](?:\.[0-9])?-(?:pro|flash)|deepseek-(?:chat|reasoner|[vr][1-4](?:\.[0-9])?)|" +
-        @"qwen[23](?:\.[0-9])?|grok-[234](?:\.[0-9])?)" +
-        @"(?<variant>-(?:codex|mini|nano|pro|max|lite|preview|chat|coder|plus|latest|turbo|fast|thinking)){0,2}" +
-        @"(?=$|[-_:/@ ])",System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    static readonly Regex Credential=new Regex(
+        @"(?:^|[/ .:_-])(?:sk-|gh[pousr]_|github_pat_|bearer |xox[baprs]-|AKIA|AIza)",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    static readonly Regex ModelSuffix=new Regex(
+        @"-(?:preview|latest|[0-9]{4}-?[0-9]{2}-?[0-9]{2}|(?:0[1-9]|1[012])(?:0[1-9]|[12][0-9]|3[01]))\z",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     internal string ModelLabel(){
-        if(String.IsNullOrEmpty(model) || model.Length>120)return null;
-        var match=PublicModel.Match(model.ToLowerInvariant());
-        if(!match.Success)return null;
-        string label=match.Value;
-        if(model.Length>label.Length && model[label.Length]=='-'){
-            string suffix=model.Substring(label.Length+1);
-            DateTime date;
-            if((suffix.Length==8 || suffix.Length==10) &&
-                DateTime.TryParseExact(suffix,new[]{"yyyyMMdd","yyyy-MM-dd"},CultureInfo.InvariantCulture,
-                    DateTimeStyles.None,out date) && date.Year>=2020 && date.Year<=2029)
-                return label+"-"+suffix;
-        }
-        return label;
+        if(String.IsNullOrWhiteSpace(model) || model.Length>80 || model.Any(Char.IsControl) ||
+            model.Contains(@"\") || model.Contains("://") || model.Contains("@") || Credential.IsMatch(model))return null;
+        int start=model.LastIndexOf('/')+1;
+        if(start>0 && !Regex.IsMatch(model.Substring(0,start),@"\A[\p{L}\p{Nd}._ :/-]+\z"))return null;
+        string name=model.Substring(start).Trim();
+        if(!Regex.IsMatch(name,@"\A[\p{L}\p{Nd}][\p{L}\p{Nd}._ -]*\z"))return null;
+        while(ModelSuffix.IsMatch(name))name=ModelSuffix.Replace(name,"").TrimEnd();
+        return name;
     }
     internal string CompactModel(){
-        string label=ModelLabel();
-        if(label==null)return null;
-        // Drop dated suffixes only after applying the public model allowlist.
-        var safe=PublicModel.Match(label);
-        string name=safe.Value;
-        if(name=="gemini-4-neon")return "Neon 4";
-        if(name.StartsWith("claude-")){
-            var parts=safe.Groups["base"].Value.Substring(7).Split('-').ToList();
+        string name=ModelLabel();
+        if(name==null)return null;
+        string key=name.ToLowerInvariant();
+        if(key=="gemini-4-neon")return "Neon 4";
+        if(key.StartsWith("claude-",StringComparison.Ordinal)){
+            var parts=key.Substring(7).Split('-').ToList();
             int family=parts.FindIndex(p=>p=="opus" || p=="sonnet" || p=="haiku");
             if(family>=0){
                 string series=CultureInfo.InvariantCulture.TextInfo.ToTitleCase(parts[family]);
                 parts.RemoveAt(family);
-                return series+" "+String.Join(".",parts);
+                return (series+" "+String.Join(".",parts)).TrimEnd();
             }
         }
-        return name.Replace("gpt-","GPT-").Replace("gemini-","Gemini ").Replace("-preview","");
+        if(key.StartsWith("gpt-",StringComparison.Ordinal))return "GPT-"+name.Substring(4);
+        if(key.StartsWith("gemini-",StringComparison.Ordinal))return "Gemini "+name.Substring(7);
+        if(key.StartsWith("deepseek-",StringComparison.Ordinal))return "DeepSeek "+name.Substring(9);
+        return name;
     }
     internal long? Since(long now){
         if(Ended || !turnStartedAt.HasValue || turnStartedAt<=0 || turnStartedAt>now)return null;
@@ -1925,10 +1920,11 @@ partial class Capsule : FrameworkElement {
         if(!String.IsNullOrEmpty(body))Text(dc,body,Pad,60,11.5,"9EA8B8",titleMax,false);
     }
 
+    const string RemotePrefix="远程 · ";
     internal string SourceLabel(SessionRecord entry){
-        if(!options.ShowSource || entry.Ended)return null;
-        if(TitlesVisible && entry.deviceLabel!=null)return entry.deviceLabel;
-        return entry.Local?"本机":"远程";
+        if(!options.ShowSource)return null;
+        if(entry.TargetLocal)return entry.Ended?null:"本机";
+        return TitlesVisible && entry.deviceLabel!=null?RemotePrefix+entry.deviceLabel:"远程";
     }
     internal string RowDetails(SessionRecord entry,double available,double size){
         string source=SourceLabel(entry);
@@ -1939,13 +1935,12 @@ partial class Capsule : FrameworkElement {
             if(text.Length==0)return null;
             if(Math.Ceiling(Format(text,size,"909BAD",false).Width)<=available)return text;
             if(source=="本机")source=null;
-            else if(model!=null)model=null;
-            else if(source!=null && !entry.Local){
+            else if(source!=null && !entry.TargetLocal){
                 // Measure the whole line, preserving text elements and the duration when possible.
                 int[] starts=System.Globalization.StringInfo.ParseCombiningCharacters(source);
-                string suffix=duration==null?"…":"… · "+duration;
+                string suffix="…"+text.Substring(source.Length);
                 string best=null;
-                for(int lo=1,hi=starts.Length-1;lo<=hi;){
+                for(int lo=RemotePrefix.Length+1,hi=starts.Length-1;lo<=hi;){
                     int mid=(lo+hi)/2;
                     string candidate=source.Substring(0,starts[mid])+suffix;
                     if(Math.Ceiling(Format(candidate,size,"909BAD",false).Width)<=available){
@@ -1954,10 +1949,12 @@ partial class Capsule : FrameworkElement {
                     }else hi=mid-1;
                 }
                 if(best!=null)return best;
-                if(duration==null)break;
-                duration=null;
+                if(model!=null)model=null;
+                else if(duration!=null)duration=null;
+                else if(source!="远程")source="远程";
+                else break;
             }
-            else if(source!=null)source=null;
+            else if(model!=null)model=null;
             else break;
         }
         return null;
@@ -2225,6 +2222,7 @@ partial class Capsule : FrameworkElement {
         DrawAgentMark(dc,entry,SlotCx,cy);
         string title=TitlesVisible?SessionTitles.Clean(rec.title):null;
         if(String.IsNullOrEmpty(title))title=entry.AgentKey=="unknown"?"会话 "+(index+1):entry.Agent;
+        if(!entry.TargetLocal)title=SourceLabel(entry)??title;
         var time=Format(EndTime(rec),11,"8994A5",false);
         var status=Format(rec.Label,11,rec.Color,false);
         double tx=RightX-time.Width;
@@ -2377,6 +2375,7 @@ partial class Capsule : FrameworkElement {
         if(width<=4)return;
         double size=TitleSize-0.5;
         double titleWidth=Math.Ceiling(Format(title,size,"EEF1F6",true).WidthIncludingTrailingWhitespace);
+        if(!entry.TargetLocal && options.ShowSource)titleWidth=Math.Min(titleWidth,56);
         width=DrawDetails(dc,entry,right,cy,width-titleWidth,10.5)-x;
         Text(dc,title,x,cy,size,"EEF1F6",width,true);
     }
@@ -2442,8 +2441,10 @@ partial class Capsule : FrameworkElement {
                 double textLimit=!mainActRect.IsEmpty?mainActRect.Left-10:(totalKids>0?RightX-28:RightX);
                 string bName=BotDisplayName(g.Bot,bi);
                 Text(dc,bName,TextX,hTopY,TitleSize,"EEF1F6",Math.Max(20,textLimit-TextX),true);
+                double statusRight=textLimit;
                 if(mainWaiting){
                     if(totalKids==0){
+                        statusRight=TextX+Format(g.Main.StateLabel,SubSize,"EBB474",false).Width;
                         Text(dc,g.Main.StateLabel,TextX,hSubY,SubSize,"EBB474",Math.Max(20,textLimit-TextX),false);
                     }else{
                         var mainFt=Format(g.Main.StateLabel,SubSize,"EBB474",false);
@@ -2458,6 +2459,7 @@ partial class Capsule : FrameworkElement {
                                 string restSub=waitKids>0
                                     ?(cardKids>0 && cardKids==waitKids?String.Format("另有 {0} 项待审批",cardKids):String.Format("另有 {0} 项待处理",waitKids))
                                     :String.Format("协调 {0} 项任务",totalKids);
+                                statusRight=sx+Format(restSub,SubSize,"9EA8B8",false).Width;
                                 Text(dc,restSub,sx,hSubY,SubSize,waitKids>0?"EBB474":"9EA8B8",Math.Max(20,textLimit-sx),false);
                             }
                         }else{
@@ -2474,12 +2476,16 @@ partial class Capsule : FrameworkElement {
                     dc.DrawText(dotFt,new Point(sx,hSubY-dotFt.Height/2.0));
                     sx+=dotFt.Width+5;
                     string waitSub=cardKids>0 && cardKids==waitKids?String.Format("{0} 项待审批",cardKids):String.Format("{0} 项待处理",waitKids);
+                    statusRight=sx+Format(waitSub,SubSize,"EBB474",false).Width;
                     Text(dc,waitSub,sx,hSubY,SubSize,"EBB474",Math.Max(20,textLimit-sx),false);
                 }else{
                     string bSub=totalKids>0?String.Format("协调 {0} 项任务",totalKids):(g.Main!=null?g.Main.StateLabel:"运行中");
+                    statusRight=TextX+Format(bSub,SubSize,"9EA8B8",false).Width;
                     Text(dc,bSub,TextX,hSubY,SubSize,"9EA8B8",Math.Max(20,textLimit-TextX),false);
                 }
 
+                if(g.Main!=null && statusRight<textLimit)
+                    DrawDetails(dc,g.Main,textLimit,hSubY,textLimit-statusRight,11);
                 double badgeBottom=hMidY+10;
                 y+=44;
 

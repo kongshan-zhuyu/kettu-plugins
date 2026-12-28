@@ -80,21 +80,33 @@ class Checks {
         var cap=new Capsule{job=Pulse.Demo(0),expanded=true,active=2,others=new[]{Pulse.DemoOthers()[0]},now=1124000};
         var samples=new[]{
             new[]{"gpt-5.2-codex","gpt-5.2-codex"},new[]{"gpt-4o-mini","gpt-4o-mini"},
-            new[]{"gpt-6.2-sol","gpt-6.2-sol"},new[]{"gpt-6.2-sol-private","gpt-6.2-sol"},
-            new[]{"gpt-6.2-solar","gpt-6.2"},new[]{"gpt-6.3-astra","gpt-6.3-astra"},
-            new[]{"gpt-6.3-astra-private-team","gpt-6.3-astra"},
-            new[]{"gpt-6.3-astra_internal","gpt-6.3-astra"},
-            new[]{"gpt-6.3-astral","gpt-6.3"},
-            new[]{"gemini-4-neon","gemini-4-neon"},new[]{"gemini-4-neon-private",null},
-            new[]{"gemini-4-neon_team",null},new[]{"gemini-4-pro",null},
-            new[]{"o3-mini","o3-mini"},new[]{"gemini-2.5-pro","gemini-2.5-pro"},
-            new[]{"gpt-5.2-2025-12-11","gpt-5.2-2025-12-11"},
-            new[]{"claude-sonnet-4-5-20250929","claude-sonnet-4-5-20250929"},
-            new[]{"gpt-5-12345678901","gpt-5"},new[]{"gpt-5-12345678","gpt-5"},
-            new[]{"gpt-5.2-2025-02-29","gpt-5.2"},new[]{"gpt-5.2-private-team","gpt-5.2"},
-            new[]{"gpt-5.2-codex_123456789","gpt-5.2-codex"},
-            new[]{"gpt-12345678901",null},new[]{"gpt-5.12345678901",null},new[]{"private/name",null}
+            new[]{"gpt-7-nova","gpt-7-nova"},new[]{"kimi-k3","kimi-k3"},
+            new[]{"gateway/v2/gemini-5-argon-latest","gemini-5-argon"},
+            new[]{"kettu-provider:1111/gpt-6.2-astra","gpt-6.2-astra"},
+            new[]{"howtofix/deepseek-v4.1-flash-1214","deepseek-v4.1-flash"},
+            new[]{"gemini-4-neon","gemini-4-neon"},new[]{"o3-mini","o3-mini"},
+            new[]{"gpt-5.2-2025-12-11-preview","gpt-5.2"},
+            new[]{"claude-sonnet-4-5-20250929","claude-sonnet-4-5"},
+            new[]{"new_model 2.0","new_model 2.0"},new[]{"provider/",null}
         };
+        foreach(string raw in new[]{"","  ","provider/","a\nb",@"dir\file","https://gateway/model","a@b/model",
+            "sk-example","provider/ghp_example","gho_example","github_pat_example","Bearer secret",
+            "bad!name","bad:name",new string('a',81)})
+            Check(new SessionRecord{model=raw}.CompactModel()==null,"invalid model suppressed");
+        Check(new SessionRecord{model="gpt-7-nova"}.CompactModel()=="GPT-7-nova" &&
+            new SessionRecord{model="gemini-5-argon"}.CompactModel()=="Gemini 5-argon" &&
+            new SessionRecord{model="claude-opus-5-5-latest"}.CompactModel()=="Opus 5.5" &&
+            new SessionRecord{model="howtofix/deepseek-v4.1-flash-1214"}.CompactModel()=="DeepSeek v4.1-flash",
+            "future model formatting without a family whitelist");
+        var main=new SessionRecord{id="lead",botId="dev",origin="bot_main",state="running"};
+        var child=new SessionRecord{id="task",botId="dev",origin="bot_work",state="running"};
+        var grouped=new Capsule{expanded=true,active=2,job=main,others=new[]{child},
+            groups=new SessionGroups(new PulseSync{bots=new[]{new BotInfo{id="dev",sessionId="lead"}},sessions=new[]{main,child}})};
+        var baseline=Draw(grouped,1);
+        main.model="kimi-k3";
+        Check(!baseline.SequenceEqual(Draw(grouped,1)),"Bot header shows main model alongside coordination status");
+        grouped.options.ShowModel=false;
+        Check(baseline.SequenceEqual(Draw(grouped,1)),"Bot header respects model toggle");
         cap.job.model=cap.others[0].model=null;
         foreach(var target in new[]{cap.job,cap.others[0]}){
             string where=target==cap.job?"main":"row";
@@ -159,18 +171,21 @@ class Checks {
         Check(cap.SourceLabel(new SessionRecord{hostId="paired"})=="远程","unresolved remote never defaults to local");
         var local=parse("self","",false);
         var remote=parse("remote-id","MacBook Pro",true);
-        Check(cap.SourceLabel(local)=="本机" && cap.SourceLabel(parse("self","Laptop",true))=="工作站" &&
-            cap.SourceLabel(remote)=="MacBook Pro" && cap.SourceLabel(parse("unknown","",false))=="远程",
+        Check(cap.SourceLabel(local)=="本机" && cap.SourceLabel(parse("self","Laptop",true))=="本机" &&
+            cap.SourceLabel(remote)=="远程 · MacBook Pro" && cap.SourceLabel(parse("unknown","",false))=="远程",
             "device directory resolves local, paired and unknown remote");
         foreach(string name in new[]{"remote-id","SELF.local","工作站.local","bad\nname","本机","",".local",new string('x',65)})
             Check(cap.SourceLabel(parse("remote-id",name,true))=="远程","invalid or ambiguous host label suppressed");
         foreach(string name in new[]{"10.1.2.3","Alice-PC","张三的电脑","me@example.com"})
-            Check(cap.SourceLabel(parse("remote-id",name,true))==name,"paired custom host name");
+            Check(cap.SourceLabel(parse("remote-id",name,true))=="远程 · "+name,"paired custom host name");
         remote=parse("remote-id","kongshandeMacBook-Pro.local",true);
-        Check(cap.SourceLabel(remote)=="kongshandeMacBook-Pro" &&
-            cap.SourceLabel(parse("remote-id","  My   Mac.LOCAL ",true))=="My Mac","normalized paired names");
+        Check(cap.SourceLabel(remote)=="远程 · kongshandeMacBook-Pro" &&
+            cap.SourceLabel(parse("remote-id","  My   Mac.LOCAL ",true))=="远程 · My Mac","normalized paired names");
+        string medium=cap.RowDetails(remote,165,11);
+        Check(medium!=null && medium.StartsWith("远程 · k") && medium.Contains("… · Neon 4"),"long host shares space with remote model");
         string narrow=cap.RowDetails(remote,90,11);
-        Check(narrow!=null && narrow.StartsWith("k") && narrow.EndsWith("… · 1m"),"remote source elided before dropping duration");
+        Check(narrow!=null && narrow.StartsWith("远程 · k") && narrow.EndsWith("… · 1m"),"remote source elided before dropping duration");
+        Check(cap.RowDetails(remote,30,11)=="远程","extremely narrow remote source remains intact");
         Check(cap.RowDetails(local,300,11)=="本机 · Neon 4 · 1m" &&
             Enumerable.Range(40,100).Any(w=>cap.RowDetails(local,w,11)=="Neon 4 · 1m"),"drop local label before model or duration");
         cap.job=remote;
@@ -213,8 +228,8 @@ class Checks {
             double height=cap.CardHeight;
             row.model="claude-sonnet-4-5-20250929";
             Check(row.CompactModel()=="Sonnet 4.5" && !plain.SequenceEqual(Draw(cap,1)),kind+" compact public model");
-            row.model="gemini-4-neon-private";
-            Check(row.CompactModel()==null && plain.SequenceEqual(Draw(cap,1)),kind+" reject private Neon suffix");
+            row.model="proxy/sk-example";
+            Check(row.CompactModel()==null && plain.SequenceEqual(Draw(cap,1)),kind+" reject credential suffix");
             row.model="gemini-4-neon";
             Check(row.CompactModel()=="Neon 4" && !plain.SequenceEqual(Draw(cap,1)),kind+" compact Neon 4 visible");
             cap.options.ShowModel=false;
@@ -557,7 +572,8 @@ partial class Pulse {
     internal static void CheckRemote(){
         string path=Path.GetTempFileName();
         using(var transport=new NativeStdio(Stream.Null,Stream.Null)){
-            var pulse=new Pulse(transport,true);
+            string launched=null;
+            var pulse=new Pulse(transport,true,uri=>launched=uri,()=>launched="fallback");
             try{
                 var local=new SessionRecord{id="same",hostId="local",state="running"};
                 var peer=new HostInfo{id="peer",online=true,name="Linux"};
@@ -570,7 +586,7 @@ partial class Pulse {
                     return RemoteSnapshot.Read(path,null);
                 };
                 var job=new {hostId="peer",sessionId="same",status="running",phase="execute",startedAt=1,
-                    agentId="codex~private",activity="private",project="private",plan=new {done=1,total=3,step="private"}};
+                    agentId="codex~private",model="gateway/gpt-7-nova-preview",activity="private",project="private",plan=new {done=1,total=3,step="private"}};
                 var active=read(10,true,new object[]{job,job,new {hostId="local",sessionId="other",status="running"},
                     new {hostId="unknown",sessionId="other",status="running"}});
                 pulse.ReceiveFrame(frame);
@@ -598,6 +614,12 @@ partial class Pulse {
                 Checks.Check(remote.phase=="execute" && remote.plan.done==1 && remote.plan.total==3 &&
                     remote.plan.step==null && remote.agent=="codex" && remote.title==null && remote.activity.title==null &&
                     remote.projectName==null && remote.deviceLabel=="Linux","remote progress without private fields");
+                var cap=new Capsule();
+                Checks.Check(cap.RowDetails(remote,400,11).Contains("远程 · Linux · GPT-7-nova"),"remote model and paired label");
+                cap.options.ShowModel=false;
+                Checks.Check(!cap.RowDetails(remote,400,11).Contains("GPT"),"remote model switched off");
+                cap.options.ShowModel=true;cap.LocalTitles=false;
+                Checks.Check(cap.RowDetails(remote,400,11)=="远程","remote model and host privacy");
                 Checks.Check(active.Rows(state.Current).Length==0,"plugin sessions take precedence");
                 pulse.ReceiveFrame(frame);
                 Checks.Check(state.Running==2,"local sync preserves remote jobs");
@@ -612,6 +634,10 @@ partial class Pulse {
                 pulse.ApplySnapshot(unchanged);
                 Checks.Check(state.Current==before && pulse.snapshot==unchanged && pulse.latestSnapshotAt==11 &&
                     state.Running==2,"timestamp-only change advances cache without sync");
+                var changed=read(11,true,new object[]{job});
+                changed.activeSessions[0].model="provider/kimi-k3";
+                pulse.ApplySnapshot(changed);
+                Checks.Check(state.jobs.Single(s=>!s.Local).CompactModel()=="kimi-k3","model-only change refreshes remote row");
                 var wait=read(11,true,new object[]{new {hostId="peer",sessionId="same",status="waiting",waitingKind="permission"}});
                 pulse.ApplySnapshot(wait);
                 Checks.Check(state.Waiting==1 && state.jobs[0].NeedsAuthorization && !state.jobs[0].HasApproval &&
@@ -628,6 +654,26 @@ partial class Pulse {
                 pulse.ApplySnapshot(read(14,true,new object[0]));
                 Checks.Check(state.Running==1 && pulse.activeToast!=null && pulse.activeToast.Kind=="ended" &&
                     state.Finished==0,"online disappearance yields neutral alert without synthetic outcome");
+                var ended=state.History.Single();
+                Checks.Check(ended.Completion.outcome=="ended" && ended.Completion.Label=="已结束" &&
+                    ended.Completion.Color=="9EA8B8" && !ended.TargetLocal && ended.agent=="codex" &&
+                    cap.SourceLabel(ended)=="远程","neutral remote history with privacy");
+                cap.LocalTitles=true;
+                Checks.Check(cap.SourceLabel(ended)=="远程 · Linux" && pulse.NavigationUri(ended)=="kettu://session/peer/same",
+                    "remote history label and host-scoped navigation");
+                pulse.listUntil=100;
+                pulse.Present(1,false);
+                pulse.ui.doneExpanded=true;
+                Checks.Draw(pulse.ui,1);
+                for(int y=1;y<pulse.ui.CardHeight;y++){
+                    var pt=new Point(80,y);
+                    SessionRecord target;
+                    pulse.ClickZone(pt,out target);
+                    if(target==null || !target.Ended)continue;
+                    pulse.PressAt(pt,1);pulse.ReleaseAt(pt);break;
+                }
+                Checks.Check(launched=="kettu://session/peer/same","remote history click opens paired session");
+                pulse.listUntil=0;
                 pulse.ApplySnapshot(active);
                 Checks.Check(state.Running==1,"older active snapshot cannot undo completion");
                 long now=NativeStdio.NowMs;
@@ -645,7 +691,12 @@ partial class Pulse {
                 Checks.Check(state.Groups.Bots.Single().MainTarget==local &&
                     new SessionGroups(new PulseSync{bots=frame.bots,sessions=new[]{remote}}).Bots.Single().MainTarget.Local,
                     "remote collision cannot capture local Bot main");
+                Checks.Check(pulse.remoteDone.Count==0,"resumed remote session removes stale history");
+                frame.settings.NotifyEnd=false;
+                pulse.ApplySnapshot(read(16,true,new object[0]));
+                Checks.Check(pulse.remoteDone.Count==1 && state.History.Length==2,"remote history independent of toast setting");
                 pulse.ApplySnapshot(read(16,false,new object[]{job}));
+                Checks.Check(pulse.remoteDone.Count==0 && state.History.All(h=>h.TargetLocal),"snapshot offline clears history without active rows");
                 Checks.Check(pulse.NavigationUri(remote)==null,"snapshot offline blocks even a listed plugin row");
                 long pendingGeneration=pulse.remoteGeneration;
                 peer.online=false;
@@ -657,10 +708,25 @@ partial class Pulse {
                 pulse.ReceiveFrame(frame);
                 pulse.ApplyPolled(pendingGeneration,null,read(17,true,new object[]{job}));
                 Checks.Check(pulse.snapshot==null && pulse.NavigationUri(remote)==null,"poll across disable and re-enable discarded");
+                pulse.ApplySnapshot(read(17,true,new object[]{job}));
+                pulse.ApplySnapshot(null);
+                Checks.Check(pulse.remoteDone.Count==0,"missing snapshot does not fabricate history");
+                pulse.ApplySnapshot(read(18,true,Enumerable.Range(0,12).Select(i=>(object)new {
+                    hostId="peer",sessionId="remote"+i,status="running"}).ToArray()));
+                pulse.ApplySnapshot(read(19,true,new object[0]));
+                Checks.Check(pulse.remoteDone.Count==10 && state.History.Count(h=>!h.TargetLocal)==10,"ten remote history records maximum");
+                peer.online=false;
+                pulse.ReceiveFrame(frame);
+                Checks.Check(state.History.All(h=>h.TargetLocal) && pulse.remoteDone.Count==0,"plugin peer offline clears history");
+                peer.online=true;
+                pulse.ReceiveFrame(frame);
+                pulse.ApplySnapshot(read(20,true,new object[]{job}));
+                pulse.ApplySnapshot(read(21,true,new object[0]));
+                Checks.Check(pulse.remoteDone.Count==1,"reconnected peer can record a new departure");
                 frame.approvals=new ApprovalCard[0];
                 frame.settings.RemoteSessions=false;
                 pulse.ReceiveFrame(frame);
-                Checks.Check(!pulse.remoteTimer.IsEnabled && state.Running==1 && pulse.snapshot==null,"disable clears snapshot");
+                Checks.Check(!pulse.remoteTimer.IsEnabled && state.Running==1 && pulse.snapshot==null && pulse.remoteDone.Count==0,"disable clears snapshot and history");
                 var cached=read(20,true,new object[]{job});
                 var stamp=File.GetLastWriteTimeUtc(path);
                 string replacement=path+".new";
@@ -683,6 +749,8 @@ partial class Pulse {
                 File.WriteAllText(path,json.Serialize(new {version=1,updatedAt=21,
                     hosts=Enumerable.Range(0,65).Select(i=>new {id="p"+i}).ToArray(),activeSessions=new object[0]}));
                 Checks.Check(RemoteSnapshot.Read(path,null)==null,"snapshot host count bounded");
+                Checks.Check(read(21,true,new object[]{new {hostId="peer",sessionId="x",status="running",model=new string('x',121)}})==null,
+                    "oversize snapshot model rejected");
                 Checks.Check(read(21,true,Enumerable.Repeat<object>(job,513).ToArray())==null &&
                     read(21,true,new object[]{new {hostId="peer",sessionId="x",status="running",agentId=new string('a',257)}})==null,
                     "oversized row count and abnormal fields rejected");
