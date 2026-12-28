@@ -32,7 +32,7 @@ sealed class RemoteSnapshot {
     const int MaxHosts=64,MaxRows=512;
     string content;
 
-    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern SafeFileHandle CreateFile(string name,uint access,uint share,IntPtr security,
         uint creation,uint flags,IntPtr template);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
@@ -69,35 +69,50 @@ sealed class RemoteSnapshot {
         return !String.IsNullOrWhiteSpace(value) && Field(value,limit);
     }
     internal static RemoteSnapshot Read(string path,RemoteSnapshot previous){
-        try{
-            path=Path.GetFullPath(path);
-            if(path.StartsWith(@"\\") || !PlainPath(path))return null;
-            // OPEN_REPARSE_POINT prevents a swapped final link from being followed.
-            using(var handle=CreateFile(path,0x80000000,5,IntPtr.Zero,3,0x00200000,IntPtr.Zero)){
-                if(!ValidFile(handle,path))return null;
-                using(var file=new FileStream(handle,FileAccess.Read)){
-                    if(file.Length<=0 || file.Length>MaxBytes)return null;
-                    using(var reader=new StreamReader(file,new UTF8Encoding(false,true),false)){
-                        string content=reader.ReadToEnd();
-                        if(previous!=null && previous.content==content)return previous;
-                        var json=new JavaScriptSerializer{MaxJsonLength=MaxBytes,RecursionLimit=16};
-                        var data=json.Deserialize<RemoteSnapshot>(content);
-                        if(data==null || data.version!=1 || data.updatedAt<=0 || data.hosts==null ||
-                            data.activeSessions==null || data.hosts.Length>MaxHosts || data.activeSessions.Length>MaxRows ||
-                            data.hosts.Any(h=>h==null || !Identifier(h.id,128) || !Field(h.name,256) || !Field(h.platform,64)) ||
-                            data.hosts.Select(h=>h.id).Distinct().Count()!=data.hosts.Length ||
-                            data.activeSessions.Any(s=>s==null || !Identifier(s.sessionId,200) || !Identifier(s.hostId,128) ||
-                                !Field(s.phase,128) || !Field(s.waitingKind,64) || !Field(s.agentId,256) ||
-                                s.startedAt<0 || (s.plan!=null && (s.plan.done<0 || s.plan.total<0 || !Field(s.plan.step,1024))) ||
-                                (s.status!="waiting" && s.status!="sign_in" && s.status!="running" && s.status!="starting")))return null;
-                        data.content=content;
-                        return data;
-                    }
+        for(int attempt=0;;attempt++){
+            try{return ReadOnce(path,previous);}
+            catch(Exception e){
+                if(e is OutOfMemoryException)throw;
+                var win=e as System.ComponentModel.Win32Exception;
+                if(win==null && !(e is IOException) && !(e is UnauthorizedAccessException))return null;
+                int code=win!=null?win.NativeErrorCode:Marshal.GetHRForException(e)&0xffff;
+                bool busy=code==5 || code==32 || code==33;
+                // A rename gap can briefly report FILE/PATH_NOT_FOUND.
+                if(!busy && code!=2 && code!=3)return null;
+                if(attempt==2)return busy?previous:null;
+                System.Threading.Thread.Sleep(25);
+            }
+        }
+    }
+    static RemoteSnapshot ReadOnce(string path,RemoteSnapshot previous){
+        path=Path.GetFullPath(path);
+        if(path.StartsWith(@"\\") || !PlainPath(path))return null;
+        // OPEN_REPARSE_POINT prevents a swapped final link from being followed.
+        using(var handle=CreateFile(path,0x80000000,7,IntPtr.Zero,3,0x00200000,IntPtr.Zero)){
+            if(handle.IsInvalid)throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            if(!ValidFile(handle,path))return null;
+            using(var file=new FileStream(handle,FileAccess.Read)){
+                long length=file.Length;
+                if(length<=0 || length>MaxBytes)return null;
+                using(var reader=new BinaryReader(file)){
+                    byte[] bytes=reader.ReadBytes((int)length);
+                    if(bytes.Length!=length || file.Length!=length)return null;
+                    string content=new UTF8Encoding(false,true).GetString(bytes);
+                    if(previous!=null && previous.content==content)return previous;
+                    var json=new JavaScriptSerializer{MaxJsonLength=MaxBytes,RecursionLimit=16};
+                    var data=json.Deserialize<RemoteSnapshot>(content);
+                    if(data==null || data.version!=1 || data.updatedAt<=0 || data.hosts==null ||
+                        data.activeSessions==null || data.hosts.Length>MaxHosts || data.activeSessions.Length>MaxRows ||
+                        data.hosts.Any(h=>h==null || !Identifier(h.id,128) || !Field(h.name,256) || !Field(h.platform,64)) ||
+                        data.hosts.Select(h=>h.id).Distinct().Count()!=data.hosts.Length ||
+                        data.activeSessions.Any(s=>s==null || !Identifier(s.sessionId,200) || !Identifier(s.hostId,128) ||
+                            !Field(s.phase,128) || !Field(s.waitingKind,64) || !Field(s.agentId,256) ||
+                            s.startedAt<0 || (s.plan!=null && (s.plan.done<0 || s.plan.total<0 || !Field(s.plan.step,1024))) ||
+                            (s.status!="waiting" && s.status!="sign_in" && s.status!="running" && s.status!="starting")))return null;
+                    data.content=content;
+                    return data;
                 }
             }
-        }catch(Exception e){
-            if(e is OutOfMemoryException)throw;
-            return null;
         }
     }
 
@@ -152,7 +167,12 @@ partial class Pulse {
 
     void ReceiveFrame(PulseSync frame){
         pluginFrame=frame;
-        if(RemoteSnapshot.Enabled(frame))remoteTimer.Start();
+        if(RemoteSnapshot.Enabled(frame)){
+            if(!remoteTimer.IsEnabled){
+                remoteTimer.Start();
+                remoteTimer.Dispatcher.BeginInvoke(new Action(()=>PollRemote(null,EventArgs.Empty)));
+            }
+        }
         else{
             remoteTimer.Stop();
             remoteGeneration++;
@@ -180,6 +200,13 @@ partial class Pulse {
         ApplySnapshot(next);
     }
 
+    static bool SameRemoteRow(SessionRecord a,SessionRecord b){
+        return a.hostId==b.hostId && a.id==b.id && a.state==b.state && a.phase==b.phase &&
+            a.waitingKind==b.waitingKind && a.turnStartedAt==b.turnStartedAt && a.agent==b.agent &&
+            a.deviceLabel==b.deviceLabel && (a.plan==b.plan || (a.plan!=null && b.plan!=null &&
+                a.plan.done==b.plan.done && a.plan.total==b.plan.total));
+    }
+
     void ApplySnapshot(RemoteSnapshot next){
         var previous=snapshot;
         if(next!=null && next.updatedAt<latestSnapshotAt)next=null;
@@ -189,6 +216,7 @@ partial class Pulse {
         if(rows.Length==0 && remoteRows.Length==0)return;
         bool ended=pluginFrame.settings.NotifyEnd && previous!=null && next!=null &&
             next.updatedAt>previous.updatedAt && next.LeftActiveList(remoteRows,rows);
+        if(!ended && rows.Length==remoteRows.Length && rows.Zip(remoteRows,SameRemoteRow).All(equal=>equal))return;
         remoteRows=rows;
         ApplySync(pluginFrame.WithRemote(rows));
         if(ended)EnqueueToast("ended","远程会话已离开活跃列表",null,Now,true);

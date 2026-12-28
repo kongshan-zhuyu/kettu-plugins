@@ -355,17 +355,7 @@ function groupByBot(bots, sessions, selfId = 'local', directOwners = new Map()) 
   }
 }
 
-async function snapshot(settings, generation) {
-  const [list, workspace, machines] = await Promise.all([
-    optional('sessions.list', { origins, limit: 50 }),
-    optional('workspace.bots'),
-    optional('remote.hosts.list')
-  ])
-  const source = (list?.sessions || []).slice(0, 50)
-  const bots = (workspace?.bots || []).map(b => ({
-    id: b.id, name: b.name, handle: b.handle, agent: publicAgent(b.agent), state: b.state,
-    working: b.working, needsUser: b.needsUser, sessionId: b.sessionId ?? null
-  }))
+function hostDirectory(machines) {
   const hosts = (machines || []).map(h => ({
     id: h.id, name: h.name, platform: h.platform, online: h.online === true, isSelf: !!h.isSelf
   }))
@@ -373,6 +363,25 @@ async function snapshot(settings, generation) {
   if (!hosts.some(h => h.isSelf)) {
     hosts.unshift({ id: 'local', name: '本机', platform: 'win32', online: true, isSelf: true })
   }
+  return hosts
+}
+
+function hostSignature(hosts) {
+  return JSON.stringify(hosts.map(h => JSON.stringify(h)).sort())
+}
+
+async function snapshot(settings, generation, refreshedHosts) {
+  const [list, workspace, machines] = await Promise.all([
+    optional('sessions.list', { origins, limit: 50 }),
+    optional('workspace.bots'),
+    refreshedHosts ? null : optional('remote.hosts.list')
+  ])
+  const source = (list?.sessions || []).slice(0, 50)
+  const bots = (workspace?.bots || []).map(b => ({
+    id: b.id, name: b.name, handle: b.handle, agent: publicAgent(b.agent), state: b.state,
+    working: b.working, needsUser: b.needsUser, sessionId: b.sessionId ?? null
+  }))
+  const hosts = refreshedHosts ?? hostDirectory(machines)
   const self = hosts.find(h => h.isSelf)
   lastSelfId = self.id
   const baseOwner = groupByBot(bots, source, self.id)
@@ -728,7 +737,23 @@ function schedule() {
   }, 80)
 }
 
-async function sync() {
+let hostTimer, lastHosts
+function scheduleHostRefresh(generation) {
+  if (hostTimer !== undefined) return
+  hostTimer = setTimeout(async () => {
+    if (generation !== epoch || !online) return
+    hostTimer = undefined
+    scheduleHostRefresh(generation)
+    if (syncing) return
+    const baseline = lastHosts
+    const machines = await optional('remote.hosts.list')
+    if (generation !== epoch || syncing || baseline !== lastHosts || !Array.isArray(machines)) return
+    const hosts = hostDirectory(machines)
+    if (hostSignature(hosts) !== hostSignature(baseline || [])) return sync(hosts)
+  }, 15000)
+}
+
+async function sync(refreshedHosts) {
   if (!online) return
   if (syncing) { pending = true; return }
   syncing = true
@@ -736,12 +761,14 @@ async function sync() {
   try {
     const settings = await settingsPromise
     if (generation !== epoch) return
-    const data = await snapshot(settings, generation)
+    if (settings.remoteSessions) scheduleHostRefresh(generation)
+    const data = await snapshot(settings, generation, refreshedHosts)
     if (!data || generation !== epoch) return
     const message = fit(data)
     if (!message) return
     await call('native.send', message)
     if (generation !== epoch) return
+    lastHosts = data.hosts
     sent = new Map()
     for (const wire of message.approvals) {
       const live = cards.get(wire.id)
@@ -772,7 +799,8 @@ function invalidate() {
   epoch++
   clearTimeout(timer)
   clearTimeout(expiryTimer)
-  timer = expiryTimer = undefined
+  clearTimeout(hostTimer)
+  timer = expiryTimer = hostTimer = lastHosts = undefined
   syncing = pending = false
 }
 function disconnect() {

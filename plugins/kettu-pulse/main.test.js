@@ -209,6 +209,37 @@ test('remote snapshot access is opt-in and settings changes reach the companion'
   assert.equal(h.last().settings.remoteSessions, false)
 })
 
+test('remote heartbeat only syncs directory changes and stops on opt-out or exit', async () => {
+  const h = sandbox({ remoteSessions: true })
+  const self = h.api['remote.hosts.list']()[0]
+  const mac = { id: 'mac', name: 'kongshandeMacBook-Pro.local', online: true }
+  await h.ready()
+  h.calls.length = 0
+  await h.advance(15000)
+  assert.deepEqual(h.calls, [['remote.hosts.list']])
+  h.api['remote.hosts.list'] = () => [self, mac]
+  await h.advance(15000)
+  assert.equal(h.messages.length, 2)
+  assert.equal(h.last().hosts[1].name, mac.name)
+  assert.equal(h.calls.filter(([key]) => key === 'remote.hosts.list').length, 2)
+  h.api['remote.hosts.list'] = () => [mac, self]
+  await h.advance(15000)
+  assert.equal(h.messages.length, 2)
+  mac.online = false
+  await h.advance(15000)
+  assert.equal(h.messages.length, 3)
+  assert.equal(h.last().hosts[0].online, false)
+  h.api['remote.hosts.list'] = () => { throw Error('busy') }
+  await h.advance(15000)
+  assert.equal(h.messages.length, 3)
+  await h.change('remoteSessions', false)
+  assert.equal(h.timers.size, 0)
+  await h.change('remoteSessions', true)
+  assert.equal(h.timers.size, 1)
+  h.emit('native.exited')
+  assert.equal(h.timers.size, 0)
+})
+
 test('idle edge wake defaults on and syncs independently of capsule hover', async () => {
   const h = sandbox({ hoverExpand: false })
   await h.ready()

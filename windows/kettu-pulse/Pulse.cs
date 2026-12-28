@@ -1940,6 +1940,23 @@ partial class Capsule : FrameworkElement {
             if(Math.Ceiling(Format(text,size,"909BAD",false).Width)<=available)return text;
             if(source=="本机")source=null;
             else if(model!=null)model=null;
+            else if(source!=null && !entry.Local){
+                // Measure the whole line, preserving text elements and the duration when possible.
+                int[] starts=System.Globalization.StringInfo.ParseCombiningCharacters(source);
+                string suffix=duration==null?"…":"… · "+duration;
+                string best=null;
+                for(int lo=1,hi=starts.Length-1;lo<=hi;){
+                    int mid=(lo+hi)/2;
+                    string candidate=source.Substring(0,starts[mid])+suffix;
+                    if(Math.Ceiling(Format(candidate,size,"909BAD",false).Width)<=available){
+                        best=candidate;
+                        lo=mid+1;
+                    }else hi=mid-1;
+                }
+                if(best!=null)return best;
+                if(duration==null)break;
+                duration=null;
+            }
             else if(source!=null)source=null;
             else break;
         }

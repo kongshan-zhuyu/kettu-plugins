@@ -162,8 +162,15 @@ class Checks {
         Check(cap.SourceLabel(local)=="本机" && cap.SourceLabel(parse("self","Laptop",true))=="工作站" &&
             cap.SourceLabel(remote)=="MacBook Pro" && cap.SourceLabel(parse("unknown","",false))=="远程",
             "device directory resolves local, paired and unknown remote");
-        foreach(string name in new[]{"remote-id","10.1.2.3","private.local","Alice-PC","张三的电脑","me@example.com","本机",""})
-            Check(cap.SourceLabel(parse("remote-id",name,true))=="远程","untrusted host label suppressed");
+        foreach(string name in new[]{"remote-id","SELF.local","工作站.local","bad\nname","本机","",".local",new string('x',65)})
+            Check(cap.SourceLabel(parse("remote-id",name,true))=="远程","invalid or ambiguous host label suppressed");
+        foreach(string name in new[]{"10.1.2.3","Alice-PC","张三的电脑","me@example.com"})
+            Check(cap.SourceLabel(parse("remote-id",name,true))==name,"paired custom host name");
+        remote=parse("remote-id","kongshandeMacBook-Pro.local",true);
+        Check(cap.SourceLabel(remote)=="kongshandeMacBook-Pro" &&
+            cap.SourceLabel(parse("remote-id","  My   Mac.LOCAL ",true))=="My Mac","normalized paired names");
+        string narrow=cap.RowDetails(remote,90,11);
+        Check(narrow!=null && narrow.StartsWith("k") && narrow.EndsWith("… · 1m"),"remote source elided before dropping duration");
         Check(cap.RowDetails(local,300,11)=="本机 · Neon 4 · 1m" &&
             Enumerable.Range(40,100).Any(w=>cap.RowDetails(local,w,11)=="Neon 4 · 1m"),"drop local label before model or duration");
         cap.job=remote;
@@ -569,10 +576,10 @@ partial class Pulse {
                 pulse.ReceiveFrame(frame);
                 Checks.Check(!pulse.remoteTimer.IsEnabled && active.Rows(frame).Length==0,"remote disabled by default");
                 frame.settings.RemoteSessions=true;
+                pulse.snapshotPath=path;
                 pulse.ReceiveFrame(frame);
                 // No stdin event after opting in: let the real polling path deliver the row.
-                pulse.snapshotPath=path;
-                pulse.remoteTimer.Tick+=pulse.PollRemote;
+                // No periodic poll handler: the first read must be immediate.
                 pulse.remoteTimer.Interval=TimeSpan.FromMilliseconds(25);
                 var loop=new DispatcherFrame();
                 var timeout=System.Diagnostics.Stopwatch.StartNew();
@@ -594,6 +601,17 @@ partial class Pulse {
                 Checks.Check(active.Rows(state.Current).Length==0,"plugin sessions take precedence");
                 pulse.ReceiveFrame(frame);
                 Checks.Check(state.Running==2,"local sync preserves remote jobs");
+                var before=state.Current;
+                using(File.Open(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
+                    var held=RemoteSnapshot.Read(path,pulse.snapshot);
+                    Checks.Check(held==pulse.snapshot,"exclusive lock preserves last valid snapshot");
+                    pulse.ApplyPolled(pulse.remoteGeneration,pulse.snapshot,held);
+                }
+                Checks.Check(RemoteSnapshot.Read(path+".missing",active)==null,"missing snapshot clears even with cache");
+                var unchanged=read(11,true,new object[]{job});
+                pulse.ApplySnapshot(unchanged);
+                Checks.Check(state.Current==before && pulse.snapshot==unchanged && pulse.latestSnapshotAt==11 &&
+                    state.Running==2,"timestamp-only change advances cache without sync");
                 var wait=read(11,true,new object[]{new {hostId="peer",sessionId="same",status="waiting",waitingKind="permission"}});
                 pulse.ApplySnapshot(wait);
                 Checks.Check(state.Waiting==1 && state.jobs[0].NeedsAuthorization && !state.jobs[0].HasApproval &&
@@ -673,7 +691,7 @@ partial class Pulse {
                 File.WriteAllText(path,new string('[',32)+new string(']',32));
                 Checks.Check(RemoteSnapshot.Read(path,null)==null,"deep JSON rejected");
                 File.WriteAllText(path,"{");
-                Checks.Check(RemoteSnapshot.Read(path,null)==null,"malformed snapshot ignored");
+                Checks.Check(RemoteSnapshot.Read(path,cached)==null,"malformed snapshot ignored");
                 File.WriteAllText(path,"{\"version\":2,\"updatedAt\":1,\"hosts\":[],\"activeSessions\":[]}");
                 Checks.Check(RemoteSnapshot.Read(path,null)==null,"unknown snapshot version ignored");
             }finally{pulse.Cleanup();File.Delete(path);}

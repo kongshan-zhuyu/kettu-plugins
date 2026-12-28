@@ -208,19 +208,24 @@ sealed class PulseSync {
         row[name]=!String.IsNullOrEmpty(kind) && kind!="none" && kind!="false";
         return kind;
     }
-    // Only generic device aliases from the host directory may be shown, never raw session names.
-    static readonly System.Text.RegularExpressions.Regex DeviceAlias=new System.Text.RegularExpressions.Regex(
-        @"\A(?:(?:办公|工作|开发|测试|家用|家里|公司|远程|主力|备用|个人|客厅|书房)?(?:电脑|台式机|笔记本|工作站|服务器|主机|设备|机)|(?:(?:office|work|home|dev|test|studio|gaming)[ -])?(?:PC|Laptop|Desktop|Workstation|Mac(?:Book)?(?: (?:Air|Pro|Mini|Studio))?|Windows|Linux|iMac|ThinkPad|Surface(?: Pro)?))(?:[ -]?[0-9]{1,2})?\z",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    static string DeviceName(string raw){
+        if(String.IsNullOrWhiteSpace(raw) || raw.Length>64 || raw.Any(Char.IsControl))return null;
+        string name=System.Text.RegularExpressions.Regex.Replace(raw.Trim(),@"\s+"," ");
+        if(name.EndsWith(".local",StringComparison.OrdinalIgnoreCase))name=name.Substring(0,name.Length-6).TrimEnd();
+        return name.Length==0?null:name;
+    }
     internal static void ResolveDevice(SessionRecord row,HostInfo[] hosts){
+        row.deviceLabel=null;
         var matches=hosts.Where(h=>String.IsNullOrEmpty(row.hostId)?h.isSelf:h.id==row.hostId).ToArray();
         var host=matches.Length==1?matches[0]:null;
         if(host!=null)row.hostIsSelf=host.isSelf;
-        if(host==null || hosts.Length<2 || String.IsNullOrWhiteSpace(host.id) ||
-            String.IsNullOrEmpty(host.name) || host.name.Length>32 || !DeviceAlias.IsMatch(host.name) ||
-            hosts.Any(h=>String.Equals(h.id,host.name,StringComparison.OrdinalIgnoreCase)) ||
-            hosts.Count(h=>String.Equals(h.name,host.name,StringComparison.OrdinalIgnoreCase))!=1)return;
-        row.deviceLabel=host.name;
+        if(host==null || hosts.Length<2 || String.IsNullOrWhiteSpace(host.id))return;
+        string name=DeviceName(host.name);
+        var cmp=StringComparer.OrdinalIgnoreCase;
+        if(name==null || (!host.isSelf && name=="本机") ||
+            hosts.Any(h=>cmp.Equals(h.id,name) || cmp.Equals(h.id,host.name.Trim()) ||
+                (h!=host && cmp.Equals(DeviceName(h.name),name))))return;
+        row.deviceLabel=name;
     }
     internal static PulseSync Parse(JavaScriptSerializer json,Map map){
         object raw;
