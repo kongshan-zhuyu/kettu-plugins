@@ -41,7 +41,9 @@ The local Windows capsule shows session titles and activity details by default. 
 
 从源码本地开发调试时，可先编译 Windows 伴随程序并放到本目录 `./bin/KettuPulse.exe`，再在本地临时将 `native.programs[0]` 改为 `{ "platform": "win32", "arch": "x64", "path": "./bin/KettuPulse.exe" }` 供本地目录加载与重载。含 `path` 的清单仅用于本地开发，不要用于 GitHub 安装或发布。
 
-托盘菜单支持打开 Kettu、查看命令审批、展开当前会话、固定展开、临时避让（10 秒）、本机标题隐私开关（保存在 `%LOCALAPPDATA%\KettuPulse\show-titles.txt`）、演示通知（9 秒）、问题反馈与退出。从 1.4 升级前请先处理未决请求并退出旧版托盘（共用 `Local\KettuPulse.Desktop.v1` 互斥体）；回退时先在 Kettu 停用/卸载 1.5.0 再恢复备份的 1.4.0。
+托盘菜单支持打开 Kettu、查看命令审批、展开当前会话、固定展开、临时避让（10 秒）、本机标题隐私开关（保存在 `%LOCALAPPDATA%\KettuPulse\show-titles.txt`）、演示通知（9 秒）、问题反馈与「停止灵动岛」。托盘里的「停止灵动岛」仅停止原生伴随进程。在 Kettu 搜索框执行「启动 Kettu Pulse 灵动岛」即可重新启动。要彻底停用，请在 Kettu 插件页关闭 Kettu Pulse 总开关。
+
+从 1.4 升级前请先处理未决请求并退出旧版托盘（共用 `Local\KettuPulse.Desktop.v1` 互斥体）；回退时先在 Kettu 停用/卸载 1.5.0 再恢复备份的 1.4.0。
 
 `kettu-pulse-stdio-v1` 使用无 BOM 的 UTF-8，每行一个 JSON 值，单条最多 1 MB。由宿主负责序列化和分行。程序发出协议版本 1 的 `ready` 后，插件立即发送完整 `sync`。会话和工作区事件在 80 毫秒窗口内合并，设置变更立即同步。最近 12 条结束记录仅保存在内存。托盘退出会发送 `close`，由插件调用 `native.stop`。同步帧超过 900,000 字节时，依次清空预览、减少较早的结束记录、缩短描述，保留审批原文。进程退出后等待新的 `ready`。协议不匹配时发送 `shutdown`。程序提交 `approval_decision` 后通过 `approval_result` 确认结果。
 

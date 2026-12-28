@@ -817,6 +817,15 @@ kettu.on('settings.changed', change => {
   settingsPromise = readSettings()
   return sync()
 })
+kettu.on('action.run', async ({ action }) => {
+  if (action !== 'start-pulse') return
+  try {
+    await kettu.call('native.start')
+    return { notice: 'Kettu Pulse 灵动岛正在运行。' }
+  } catch {
+    return { error: '灵动岛启动失败，请在 Kettu 插件页查看详情。' }
+  }
+})
 kettu.on('native.exited', disconnect)
 kettu.on('native.message', async ({ message }) => {
   if (message?.type === 'close') {

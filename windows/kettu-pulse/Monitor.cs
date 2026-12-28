@@ -396,7 +396,7 @@ partial class Pulse : Window {
         Item("演示通知（9 秒）",delegate{demoUntil=Now+9;dodgeUntil=0;});
         menu.Items.Add(new Forms.ToolStripSeparator());
         Item("问题反馈与建议",OpenFeedback);
-        Item("退出 Kettu Pulse",delegate{transport.RequestClose();});
+        Item("停止灵动岛",delegate{transport.RequestClose();});
         timer.Interval=TimeSpan.FromMilliseconds(50);
         timer.Tick+=delegate{Refresh();};
         if(offline)return;

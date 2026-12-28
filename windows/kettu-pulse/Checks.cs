@@ -531,6 +531,7 @@ partial class Pulse {
         finally{window.Cleanup();}
     }
     bool TestMenu(){
+        if(menu.Items.Count==0 || menu.Items[menu.Items.Count-1].Text!="停止灵动岛")return false;
         if(ProtectPanel(true))return false;
         panelMenu=true;
         if(!ProtectPanel(true) || ProtectPanel(false))return false;

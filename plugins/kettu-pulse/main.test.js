@@ -94,6 +94,27 @@ test('native asset matches the published tag and permission', () => {
   assert.match(program.sha256, /^[0-9a-f]{64}$/)
 })
 
+test('Search starts Pulse and confirms it is running on repeated calls', async () => {
+  const h = sandbox()
+  const [start] = entry.actions
+  assert.equal(start.id, 'start-pulse')
+  assert.equal(start.title['zh-CN'], '启动 Kettu Pulse 灵动岛')
+  h.api['native.start'] = () => {}
+  await h.emit('action.run', { action: 'other' })
+  for (let i = 0; i < 2; i++) {
+    const result = await h.emit('action.run', { action: start.id })
+    assert.match(result.notice, /灵动岛正在运行/)
+  }
+  assert.deepEqual(h.calls.filter(([name]) => name === 'native.start'), [['native.start'], ['native.start']])
+})
+
+test('Search returns a friendly error when native start fails', async () => {
+  const h = sandbox()
+  h.api['native.start'] = () => { throw Error('host refused') }
+  const result = await h.emit('action.run', { action: 'start-pulse' })
+  assert.match(result.error, /启动失败.*插件页/)
+})
+
 test('native close asks the host to stop and tolerates a failed stop', async () => {
   const h = sandbox()
   h.api['native.stop'] = () => true
@@ -126,7 +147,7 @@ test('1.5.0 registers synchronously, waits for ready and sends the declared defa
   assert.equal(/[?#]/.test(program.url), false)
   const h = sandbox()
   assert.deepEqual([...h.listeners.keys()].sort(),
-    [...entry.events, 'channel.notice', 'settings.changed', 'native.message', 'native.exited'].sort())
+    [...entry.events, 'action.run', 'channel.notice', 'settings.changed', 'native.message', 'native.exited'].sort())
   await h.advance(5000)
   assert.equal(h.messages.length, 0)
   await h.ready()

@@ -53,6 +53,9 @@
           }
         ]
       },
+      "actions": [
+        { "id": "start-pulse", "title": { "zh-CN": "启动 Kettu Pulse 灵动岛", "en": "Start Kettu Pulse" } }
+      ],
       "channels": [{ "id": "pulse", "title": "Windows Pulse · 本机命令审批" }],
       "settings": [
         { "key": "showTitles", "type": "boolean", "title": "显示会话标题与活动详情", "description": "默认本机显示；同时允许显示已转发到 Pulse 频道的命令审批。投屏前建议关闭。", "default": true },
