@@ -2,11 +2,11 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "kettu-pulse",
   "displayName": "Kettu Pulse",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Follow sessions and Bots on Windows with Kettu Pulse. The local capsule shows session titles by default. Hide them in plugin settings or the Windows system tray. Reply previews are off by default. Pulse can also show forwarded command approvals.",
   "author": { "name": "kongshan-zhuyu" },
   "license": "MIT",
-  "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.5.1",
+  "homepage": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/tag/kettu-pulse-v1.5.2",
   "repository": "https://github.com/kongshan-zhuyu/kettu-plugins",
   "extensions": {
     "sh.kettu": {
@@ -28,7 +28,7 @@
         "zh-CN": {
           "title": "Kettu Pulse",
           "description": "在 Windows 灵动岛查看会话与 Bot 进度、完成提醒和本机命令审批。Kettu 自动启动本机程序，通过标准输入输出同步。",
-          "about": "Kettu 0.1.109 自动启动 Windows x64 程序，按事件同步会话进度、Bot 分组和最近结束的任务。本机灵动岛默认显示会话标题，可在插件设置或 Windows 托盘关闭。回复预览默认关闭。Pulse 频道可转达本机命令审批。"
+          "about": "Kettu 自动启动 Windows x64 程序，按事件同步会话进度、Bot 分组和最近结束的任务。本机灵动岛默认显示会话标题，可在插件设置或 Windows 托盘关闭。回复预览默认关闭。Pulse 频道可转达本机命令审批。"
         },
         "en": {
           "title": "Kettu Pulse",
@@ -47,9 +47,9 @@
           {
             "platform": "win32",
             "arch": "x64",
-            "url": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.1/KettuPulse.exe",
-            "sha256": "ac1c1d17e3bb84f15b19a5e2e62dc58f1c64276403874499c2fa0eb18fd6fe7a",
-            "size": 557568
+            "url": "https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.2/KettuPulse.exe",
+            "sha256": "1a7a5df48b9dc612bef504c1d0a407d8fa58e0206e3508f89626f4020415e77b",
+            "size": 558592
           }
         ]
       },

@@ -493,7 +493,7 @@ class Checks {
         var choice=(Map)json.DeserializeObject(lines[1]);
         var ping=(Map)json.DeserializeObject(lines[2]);
         Check(bytes[0]=='{' && lines.Length==4 && lines[3]=="" && output.flushes==3 &&
-            (string)ready["type"]=="ready" && (int)ready["protocol"]==1 && (string)ready["version"]=="1.5.1","ready, no BOM, LF and flush per frame");
+            (string)ready["type"]=="ready" && (int)ready["protocol"]==1 && (string)ready["version"]=="1.5.2","ready, no BOM, LF and flush per frame");
         Check((string)choice["type"]=="approval_decision" && (string)choice["decision"]=="allow_once" &&
             (string)choice["id"]=="a" && (string)choice["token"]=="t" && (string)ping["type"]=="ping" &&
             (long)ping["at"]>=now,"ordered approval_decision and ping");
@@ -1475,6 +1475,12 @@ partial class Pulse {
         using(var channel=new NativeStdio(Stream.Null,output)){
             var window=new Pulse(channel,true);
             try{
+                bool dpiChanged=false;
+                window.DpiChanged+=(sender,e)=>dpiChanged=e.OldDpi.PixelsPerInchX==120 && e.NewDpi.PixelsPerInchX==96;
+                window.lastPlacedDpi=120;
+                window.OnDpiChanged(new DpiScale(1.25,1.25),new DpiScale(1,1));
+                Checks.Check(dpiChanged && window.lastPlacedDpi==0 && window.hwnd==IntPtr.Zero,
+                    "DPI change raises the WPF event and invalidates placement without creating a window");
                 window.CheckWheel();
                 window.CheckMultiAppearance();
                 CheckMinimalBand();

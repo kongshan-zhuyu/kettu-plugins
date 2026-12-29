@@ -152,7 +152,13 @@ static class Desktop {
         return GetWindowRect(hwnd,out r)?r.Rect:Drawing.Rectangle.Empty;
     }
     public static void Place(IntPtr hwnd,Drawing.Rectangle r){
-        if(Actual(hwnd)!=r)SetWindowPos(hwnd,IntPtr.Zero,r.X,r.Y,r.Width,r.Height,0x14); // NOACTIVATE | NOZORDER
+        if(hwnd==IntPtr.Zero || r.Width<=0 || r.Height<=0)return;
+        // WPF can resize the HWND synchronously during WM_DPICHANGED. Correct it once.
+        for(int attempt=0;attempt<2;attempt++){
+            Bounds actual;
+            if(!GetWindowRect(hwnd,out actual) || actual.Rect==r)return;
+            if(!SetWindowPos(hwnd,IntPtr.Zero,r.X,r.Y,r.Width,r.Height,0x14))return; // NOACTIVATE | NOZORDER
+        }
     }
 }
 
@@ -1272,6 +1278,12 @@ partial class Pulse : Window {
         approvalHost.VerticalAlignment=VerticalAlignment.Top;
         approvalHost.Margin=new Thickness(ox+ui.Pad,oy+Capsule.ApprovalHeader+8,0,0);
     }
+    protected override void OnDpiChanged(DpiScale oldDpi,DpiScale newDpi){
+        base.OnDpiChanged(oldDpi,newDpi);
+        // SetWindowPos can be on the stack. Leave placement to the frame loop.
+        lastPlacedDpi=0;
+        ui.InvalidateVisual();
+    }
     void EnsureCanvasPlaced(Desktop.Display display){
         double units=display.dpi/96.0;
         double effScale=Math.Max(0.5,options.Scale);
@@ -1285,13 +1297,6 @@ partial class Pulse : Window {
         double padB=bottom?Math.Min(8.0/effScale,Math.Max(0,ch-160)):0;
         ui.canvasPadL=padL;ui.canvasPadR=padR;ui.canvasPadT=padT;ui.canvasPadB=padB;
         ui.listHeightLimit=Math.Min(Capsule.MaxExpandedHeight,Math.Max(160,ch-padT-padB-36));
-        bool needPlace=lastPlacedDpi!=display.dpi || lastPlacedWork!=display.work || lastPlacedAlign!=position ||
-            lastPlacedBottom!=bottom || lastPlacedNotch!=notchTop ||
-            Math.Abs(lastPlacedScale-options.Scale)>0.001 ||
-            Math.Abs(root.Width-cw)>=1 || Math.Abs(root.Height-ch)>=1;
-        if(!needPlace)return;
-        ui.Width=cw;ui.Height=ch;
-        root.Width=cw;root.Height=ch;
         var a=display.work;
         double ratio=Math.Min(units*options.Scale,Math.Min(a.Width/cw,a.Height/ch));
         int pw=(int)Math.Round(cw*ratio),ph=(int)Math.Round(ch*ratio);
@@ -1299,10 +1304,19 @@ partial class Pulse : Window {
         int x=position=="right"?a.Right-pw:position=="left"?a.Left:a.Left+(a.Width-pw)/2;
         int y=bottom?a.Bottom-ph:a.Top;
         var r=new Drawing.Rectangle(x,y,pw,ph);
+        bool layoutChanged=lastPlacedDpi!=display.dpi || lastPlacedWork!=a || lastPlacedAlign!=position ||
+            lastPlacedBottom!=bottom || lastPlacedNotch!=notchTop ||
+            Math.Abs(lastPlacedScale-options.Scale)>0.001 ||
+            Math.Abs(root.Width-cw)>=1 || Math.Abs(root.Height-ch)>=1;
+        if(layoutChanged){
+            ui.Width=cw;ui.Height=ch;
+            root.Width=cw;root.Height=ch;
+            lastPlacedDpi=display.dpi;lastPlacedWork=a;lastPlacedAlign=position;
+            lastPlacedBottom=bottom;lastPlacedNotch=notchTop;lastPlacedScale=options.Scale;
+        }
+        // A cached layout can outlive a native resize. Place only reads the rect on stable frames.
         if(hwnd==IntPtr.Zero)new WindowInteropHelper(this).EnsureHandle();
         Desktop.Place(hwnd,r);
-        lastPlacedDpi=display.dpi;lastPlacedWork=display.work;lastPlacedAlign=position;
-        lastPlacedBottom=bottom;lastPlacedNotch=notchTop;lastPlacedScale=options.Scale;
     }
     static double SmoothStep(double edge0,double edge1,double x){
         if(edge1<=edge0)return x>=edge1?1:0;
@@ -1728,7 +1742,7 @@ partial class Pulse : Window {
                 using(var input=Console.OpenStandardInput())
                 using(var output=Console.OpenStandardOutput()){
                     if(input==Stream.Null || !Console.IsInputRedirected){
-                        Forms.MessageBox.Show("1.5.1 由 Kettu 自动托管启动，无需手动运行","Kettu Pulse");
+                        Forms.MessageBox.Show("1.5.2 由 Kettu 自动托管启动，无需手动运行","Kettu Pulse");
                         return 0;
                     }
                     if(output==Stream.Null || !Console.IsOutputRedirected)return 1;

@@ -1,5 +1,17 @@
 # Kettu Pulse 更新日志
 
+## 1.5.2
+
+2026-12-29
+
+- 修复 Windows 多屏使用不同缩放比例时，灵动岛换屏后可能偏离预期位置、变大或变小的问题。选择「鼠标指针所在屏幕」或「前台窗口所在屏幕」时，Pulse 会按目标屏幕的缩放重新核对位置和尺寸。
+- 重写安装与使用说明，更新收起、展开、会话列表和命令审批的配图。图片由 Windows 程序用演示数据渲染。
+
+### English
+
+- Fixed a positioning and sizing issue when Pulse moves between Windows displays with different scale settings. Pulse now checks the window bounds against the destination display when following the pointer or the foreground window.
+- Refreshed the setup and usage guides with images of the compact and expanded views, session list and command review screen rendered by the Windows app with sample data.
+
 ## 1.5.1
 
 2026-12-28

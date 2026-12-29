@@ -10,7 +10,7 @@ using Map=System.Collections.Generic.Dictionary<string,object>;
 // backpressure through the dispatcher, one writer serializes all output.
 sealed class NativeStdio : IDisposable {
     internal const int MaxBytes=1024*1024;
-    internal const string Version="1.5.1";
+    internal const string Version="1.5.2";
     static readonly Encoding Utf8=new UTF8Encoding(false,true);
     readonly Stream input,output;
     readonly BlockingCollection<byte[]> pending=new BlockingCollection<byte[]>(32);
