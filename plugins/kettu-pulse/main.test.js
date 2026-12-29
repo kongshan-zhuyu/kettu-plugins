@@ -134,7 +134,7 @@ test('1.5.2 registers synchronously, waits for ready and sends the declared defa
       platform: 'win32',
       arch: 'x64',
       url: 'https://github.com/kongshan-zhuyu/kettu-plugins/releases/download/kettu-pulse-v1.5.2/KettuPulse.exe',
-      sha256: '1a7a5df48b9dc612bef504c1d0a407d8fa58e0206e3508f89626f4020415e77b',
+      sha256: '6dfd86bfc7630d4d35de05467a3119a84bb579fc43aa68d4c013feb69e266799',
       size: 558592
     }]
   })
